@@ -1,0 +1,161 @@
+/* ============================================================
+   OJT Tracker — Loading Animation Styles (Circle Edition)
+   Include AFTER styles.css on every page
+   ============================================================ */
+
+/* ── Full-page loader overlay ──────────────────────────────── */
+#ojt-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  transition: opacity 0.5s ease, visibility 0.5s ease;
+}
+
+#ojt-loader.hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* ── Circle spinner ─────────────────────────────────────────── */
+.ojt-circle-wrap {
+  position: relative;
+  width: 80px;
+  height: 80px;
+  animation: ojtLogoIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.05s both;
+}
+
+.ojt-circle-wrap svg.ojt-ring-svg {
+  width: 80px;
+  height: 80px;
+  transform: rotate(-90deg);
+}
+
+.ojt-ring-track {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 3.5;
+}
+
+.ojt-ring-arc {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  stroke-dasharray: 188;
+  stroke-dashoffset: 175;
+  animation: ojtArcSpin 1.4s linear infinite,
+             ojtArcGrow  1.4s ease-in-out infinite;
+  transform-origin: 40px 40px;
+}
+
+.ojt-circle-icon {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ojt-circle-icon svg {
+  width: 26px;
+  height: 26px;
+  color: var(--accent);
+}
+
+/* ── Label block ────────────────────────────────────────────── */
+.ojt-loader-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  animation: ojtLogoIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.2s both;
+}
+
+.ojt-loader-title {
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: -0.01em;
+  font-family: var(--font-head, var(--font-body));
+}
+
+.ojt-loader-status {
+  font-size: 0.72rem;
+  color: var(--text-light);
+  letter-spacing: 0.04em;
+  transition: opacity 0.25s ease;
+  min-height: 1em;
+  font-family: var(--font-body);
+  text-align: center;
+}
+
+/* ── Page transition top bar ──────────────────────────────── */
+#ojt-page-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0%;
+  height: 3px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-dk));
+  z-index: 99998;
+  border-radius: 0 99px 99px 0;
+  transition: width 0.35s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.3s ease;
+  opacity: 0;
+  pointer-events: none;
+}
+
+#ojt-page-bar.active { opacity: 1; width: 75%; }
+#ojt-page-bar.done   { width: 100%; opacity: 0; transition: width 0.2s ease, opacity 0.4s ease 0.15s; }
+
+/* ── Inline spinner ───────────────────────────────────────── */
+.ojt-spinner {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border: 2px solid rgba(255,255,255,0.3);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: ojtSpin 0.7s linear infinite;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.ojt-spinner-accent {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border2);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: ojtSpin 0.7s linear infinite;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+/* ── Keyframes ────────────────────────────────────────────── */
+@keyframes ojtLogoIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes ojtArcSpin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+@keyframes ojtArcGrow {
+  0%   { stroke-dashoffset: 175; }
+  45%  { stroke-dashoffset: 35; }
+  100% { stroke-dashoffset: 175; }
+}
+
+@keyframes ojtSpin {
+  to { transform: rotate(360deg); }
+}

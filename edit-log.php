@@ -1,0 +1,2283 @@
+<?php
+require 'config.php';
+requireLogin();
+
+$user = getCurrentUser($pdo);
+if (!$user) {
+  flashSet('error', 'Session error. Please log in again.');
+  header("Location: login.php");
+  exit;
+}
+// Auto-migrate
+$_migrate = ['time_in' => "VARCHAR(5) NULL", 'time_out' => "VARCHAR(5) NULL", 'lunch_start' => "VARCHAR(5) NULL", 'lunch_end' => "VARCHAR(5) NULL", 'breaks_json' => "TEXT NULL", 'time_format' => "VARCHAR(4) NULL DEFAULT '24h'"];
+foreach ($_migrate as $_c => $_d) {
+  try {
+    $pdo->exec("ALTER TABLE time_logs ADD COLUMN $_c $_d");
+  } catch (PDOException $e) {
+  }
+}
+
+$log_id = intval($_GET['id'] ?? 0);
+$ret_scroll = intval($_GET['ret'] ?? 0);
+if ($log_id <= 0) {
+  header("Location: index.php");
+  exit;
+}
+
+$stmt = $pdo->prepare("SELECT * FROM time_logs WHERE id = ? AND user_id = ?");
+$stmt->execute([$log_id, $user['id']]);
+$log = $stmt->fetch();
+if (!$log) {
+  flashSet('error', 'Log entry not found or you do not have permission to edit it.');
+  header("Location: index.php");
+  exit;
+}
+
+// Decompose stored decimal hours into h + m
+$stored_h = floor($log['hours']);
+$stored_m = round(($log['hours'] - $stored_h) * 60);
+// Decode stored breaks
+$stored_breaks = [];
+if (!empty($log['breaks_json'])) {
+  $decoded = json_decode($log['breaks_json'], true);
+  if (is_array($decoded)) $stored_breaks = $decoded;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+  verifyCsrf();
+
+  $new_date    = trim($_POST['log_date'] ?? '');
+  $hrs_part    = intval($_POST['hours']   ?? 0);
+  $min_part    = intval($_POST['minutes'] ?? 0);
+  // Parse time fields FIRST — must exist before hour calculation
+  $new_time_in   = preg_match('/^\d{2}:\d{2}$/', trim($_POST['time_in']    ?? '')) ? trim($_POST['time_in'])    : null;
+  $new_time_out  = preg_match('/^\d{2}:\d{2}$/', trim($_POST['time_out']   ?? '')) ? trim($_POST['time_out'])   : null;
+  $new_lunch_s   = preg_match('/^\d{2}:\d{2}$/', trim($_POST['lunch_start'] ?? '')) ? trim($_POST['lunch_start']) : null;
+  $new_lunch_e   = preg_match('/^\d{2}:\d{2}$/', trim($_POST['lunch_end']   ?? '')) ? trim($_POST['lunch_end'])   : null;
+
+  $new_hours   = round($hrs_part + ($min_part / 60), 4);
+  // Quick clock-out: auto-calculate net hours (gross minus lunch)
+  if (!empty($_POST['_clockout_quick'])) {
+    if ($new_time_in && $new_time_out) {
+      $inParts  = array_map('intval', explode(':', $new_time_in));
+      $outParts = array_map('intval', explode(':', $new_time_out));
+      $inMins  = $inParts[0]  * 60 + $inParts[1];
+      $outMins = $outParts[0] * 60 + $outParts[1];
+      // Handle overnight shifts (e.g. 10 PM → 2 AM)
+      if ($outMins < $inMins) $outMins += 1440;
+      $gross = $outMins - $inMins;
+      // Deduct only the portion of lunch that falls within the actual work period
+      $lunchMins = 0;
+      if ($new_lunch_s && $new_lunch_e) {
+        $lsParts = array_map('intval', explode(':', $new_lunch_s));
+        $leParts = array_map('intval', explode(':', $new_lunch_e));
+        $lsMin = $lsParts[0] * 60 + $lsParts[1];
+        $leMin = $leParts[0] * 60 + $leParts[1];
+        // For overnight shifts, push post-midnight lunch times forward by 1440
+        if ($outMins > 1440) { // overnight (outMins was already +1440'd)
+          if ($lsMin < $inMins) $lsMin += 1440;
+          if ($leMin < $inMins) $leMin += 1440;
+        }
+        $effectiveLs = max($lsMin, $inMins);
+        $effectiveLe = min($leMin, $outMins);
+        $lunchMins = max(0, $effectiveLe - $effectiveLs);
+      }
+      $net = $gross - $lunchMins;
+      if ($net > 0) $new_hours = round($net / 60, 4);
+      // net <= 0 means invalid times — keep the existing stored hours
+    } else {
+      // time_in or time_out missing: preserve the existing log hours rather than zeroing
+      $new_hours = floatval($log['hours']);
+    }
+  }
+  $new_remarks = trim($_POST['remarks']   ?? '');
+  // Preserve existing remarks on quick clock-out
+  if (!empty($_POST['_clockout_quick']) && $new_remarks === '') {
+    $new_remarks = $log['remarks'] ?? '';
+  }
+  $breaks_raw = $_POST['breaks'] ?? [];
+  $new_breaks = [];
+  foreach ($breaks_raw as $b) {
+    $bs = preg_match('/^\d{2}:\d{2}$/', trim($b['start'] ?? '')) ? trim($b['start']) : null;
+    $be = preg_match('/^\d{2}:\d{2}$/', trim($b['end']  ?? '')) ? trim($b['end'])   : null;
+    if ($bs || $be) $new_breaks[] = ['start' => $bs, 'end' => $be];
+  }
+  $new_breaks_json = empty($new_breaks) ? null : json_encode($new_breaks);
+
+  if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $new_date)) {
+    flashSet('error', 'Invalid date format.');
+    header("Location: edit-log.php?id=$log_id" . ($ret_scroll > 0 ? "&ret=$ret_scroll" : ""));
+    exit;
+  } elseif ($hrs_part < 0 || $hrs_part > 24 || $min_part < 0 || $min_part > 59) {
+    flashSet('error', 'Hours must be 0–24 and minutes 0–59.');
+    header("Location: edit-log.php?id=$log_id" . ($ret_scroll > 0 ? "&ret=$ret_scroll" : ""));
+    exit;
+  } else {
+    $error = '';
+    if ($new_date !== $log['log_date']) {
+      $check = $pdo->prepare("SELECT id FROM time_logs WHERE user_id = ? AND log_date = ? AND id != ?");
+      $check->execute([$user['id'], $new_date, $log_id]);
+      if ($check->fetch()) $error = "You already have a log entry for $new_date.";
+    }
+    if ($error) {
+      flashSet('error', $error);
+      header("Location: edit-log.php?id=$log_id" . ($ret_scroll > 0 ? "&ret=$ret_scroll" : ""));
+      exit;
+    }
+    $stmt = $pdo->prepare("UPDATE time_logs SET log_date=?, hours=?, remarks=?, time_in=?, time_out=?, lunch_start=?, lunch_end=?, breaks_json=? WHERE id=? AND user_id=?");
+    $ok = $stmt->execute([$new_date, $new_hours, $new_remarks, $new_time_in, $new_time_out, $new_lunch_s, $new_lunch_e, $new_breaks_json, $log_id, $user['id']]);
+    if ($ok) {
+      $stored_h = $hrs_part;
+      $stored_m = $min_part;
+      if (!empty($_POST['_clockout_quick'])) {
+        flashSet('success', "Clocked out at $new_time_out for $new_date.");
+        header("Location: index.php?edited=$new_date#day-$new_date");
+        exit;
+      }
+      flashSet('success', "Log updated for $new_date.");
+      header("Location: index.php?edited=$new_date#day-$new_date");
+      exit;
+    } else {
+      flashSet('error', 'Database error — update failed.');
+      header("Location: edit-log.php?id=$log_id" . ($ret_scroll > 0 ? "&ret=$ret_scroll" : ""));
+      exit;
+    }
+  }
+}
+?>
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Edit Log — <?= htmlspecialchars($log['log_date']) ?></title>
+  <link rel="stylesheet" href="styles1.css?v=1.2">
+  <link rel="stylesheet" href="loading.css?v=1.2">
+  <link rel="icon" type="image/png" href="apple-touch-icon-1.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon-1.png">
+  <script>
+    (function() {
+      var t = localStorage.getItem('ojt-theme');
+      if (t) document.documentElement.setAttribute('data-theme', t);
+    })();
+  </script>
+</head>
+
+<body>
+  <!-- ── Circle loader ── -->
+  <div id="ojt-loader">
+    <div class="ojt-circle-wrap">
+      <svg class="ojt-ring-svg" viewBox="0 0 80 80" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <circle class="ojt-ring-track" cx="40" cy="40" r="30" />
+        <circle class="ojt-ring-arc" cx="40" cy="40" r="30" />
+      </svg>
+      <div class="ojt-circle-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+          <line x1="16" y1="2" x2="16" y2="6" />
+          <line x1="8" y1="2" x2="8" y2="6" />
+          <line x1="3" y1="10" x2="21" y2="10" />
+          <line x1="12" y1="14" x2="12" y2="17" />
+          <line x1="10.5" y1="17" x2="13.5" y2="17" />
+        </svg>
+      </div>
+    </div>
+    <div class="ojt-loader-label">
+      <div class="ojt-loader-title">Edit Log</div>
+      <div class="ojt-loader-status" id="ojt-loader-status">Loading…</div>
+    </div>
+  </div>
+  <div id="ojt-page-bar"></div>
+  <script>
+    document.addEventListener('DOMContentLoaded', function() {
+      setTimeout(function() {
+        document.getElementById('ojt-loader').classList.add('hidden');
+      }, 80);
+    });
+    document.addEventListener('click', function(e) {
+      var a = e.target.closest('a[href]');
+      if (!a) return;
+      var href = a.getAttribute('href') || '';
+      if (href.startsWith('#') || href.startsWith('javascript') || a.target === '_blank') return;
+      document.getElementById('ojt-page-bar').classList.add('active');
+    });
+  </script>
+
+  <?php include 'toast.php'; ?>
+
+  <div class="lh-wrap">
+
+    <!-- Page header -->
+    <div class="lh-page-header">
+      <a href="index.php<?= $ret_scroll > 0 ? '?scroll=' . $ret_scroll . '#day-' . htmlspecialchars($log['log_date']) : '#day-' . htmlspecialchars($log['log_date']) ?>" class="lh-back-btn">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+          <polyline points="15 18 9 12 15 6" />
+        </svg>
+        Dashboard
+      </a>
+      <div class="lh-page-title-wrap">
+        <div class="lh-page-icon">✏️</div>
+        <div>
+          <div class="lh-eyebrow">Edit Log</div>
+          <h1 class="lh-title"><?= htmlspecialchars(date('F j, Y', strtotime($log['log_date']))) ?></h1>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Edit Card ── -->
+    <div class="lh-card">
+      <form method="post">
+        <?= csrfField() ?>
+
+        <!-- Date + Hours + Minutes -->
+        <div class="lh-field-grid">
+          <div class="lh-field-group lh-field-date">
+            <div class="lh-field-label">Date</div>
+            <div class="lh-input-wrap lh-input-date">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+                <line x1="16" y1="2" x2="16" y2="6" />
+                <line x1="8" y1="2" x2="8" y2="6" />
+                <line x1="3" y1="10" x2="21" y2="10" />
+              </svg>
+              <input type="date" id="log_date" name="log_date" value="<?= htmlspecialchars($log['log_date']) ?>" required>
+            </div>
+          </div>
+          <div class="lh-field-group">
+            <div class="lh-field-label">Hours</div>
+            <input type="number" id="hours" name="hours" class="lh-num-input" step="1" min="0" max="24" value="<?= (int)$stored_h ?>" required>
+          </div>
+          <div class="lh-field-group">
+            <div class="lh-field-label">Min</div>
+            <input type="number" id="minutes" name="minutes" class="lh-num-input" step="1" min="0" max="59" value="<?= (int)$stored_m ?>">
+          </div>
+        </div>
+
+        <div class="lh-time-preview" id="time-preview"></div>
+
+        <!-- ── Time In / Out collapsible ── -->
+        <div class="lh-tio-section">
+          <button type="button" class="lh-tio-toggle" onclick="toggleTio(this)" id="tio-toggle-btn"
+            aria-expanded="<?= (!empty($log['time_in']) || !empty($log['time_out'])) ? 'true' : 'false' ?>">
+            <span class="lh-tio-toggle-inner">
+              <span class="lh-tio-icon">🕐</span>
+              <span>
+                <span class="lh-optional-badge">Optional</span>
+                <span class="lh-tio-title">Time In / Out &amp; Breaks</span>
+              </span>
+            </span>
+            <span class="lh-tio-chevron">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+                <polyline points="9 18 15 12 9 6" />
+              </svg>
+            </span>
+          </button>
+
+          <div class="lh-tio-body" id="tio-body" style="<?= (!empty($log['time_in']) || !empty($log['time_out'])) ? '' : 'display:none;' ?>">
+            <div class="lh-tio-info">Clock in now and fill out your time at end of day — or enter both at once. Hours auto-calculate from these times.</div>
+            <div class="tio-rows">
+              <!-- Time In -->
+              <div class="tio-row lh-tio-row">
+                <div class="lh-dot-label"><span class="tio-dot" style="background:#4ade80;"></span><span>Time In</span></div>
+                <div class="tio-field-wrap lh-tio-field-wrap">
+                  <input type="text" inputmode="none" autocomplete="off" id="tio_in" class="tio-input lh-tio-input" value="<?= htmlspecialchars($log['time_in'] ?? '') ?>" onclick="ojtCpOpen(this,'Time In','#4ade80')">
+                  <button type="button" class="lh-now-btn" onclick="ojtCpNowDirect('tio_in')">Now</button>
+                </div>
+              </div>
+              <!-- Time Out -->
+              <div class="tio-row lh-tio-row">
+                <div class="lh-dot-label"><span class="tio-dot" style="background:#f87171;"></span><span>Time Out</span></div>
+                <div class="tio-field-wrap lh-tio-field-wrap">
+                  <input type="text" inputmode="none" autocomplete="off" id="tio_out" class="tio-input lh-tio-input" value="<?= htmlspecialchars($log['time_out'] ?? '') ?>" onclick="ojtCpOpen(this,'Time Out','#f87171')">
+                  <button type="button" class="lh-now-btn" onclick="ojtCpNowDirect('tio_out')">Now</button>
+                </div>
+                <?php if (empty($log['time_out'])): ?>
+                  <div class="lh-field-hint">Leave blank to fill in later</div>
+                <?php endif; ?>
+              </div>
+              <div class="tio-divider lh-tio-divider"></div>
+              <!-- Lunch -->
+              <div class="tio-row lh-tio-row">
+                <div class="lh-dot-label"><span class="tio-dot" style="background:#fbbf24;"></span><span>Lunch</span></div>
+                <div class="tio-field-wrap lh-tio-field-wrap lh-tio-field-wrap-lunch">
+                  <input type="text" inputmode="none" autocomplete="off" id="tio_lunch_s" name="lunch_start" class="tio-input tio-input-sm lh-tio-input lh-tio-input-sm" value="<?= htmlspecialchars($log['lunch_start'] ?? '') ?>" onclick="ojtCpOpen(this,'Lunch Start','#fbbf24')">
+                  <span class="tio-sep">–</span>
+                  <input type="text" inputmode="none" autocomplete="off" id="tio_lunch_e" name="lunch_end" class="tio-input tio-input-sm lh-tio-input lh-tio-input-sm" value="<?= htmlspecialchars($log['lunch_end'] ?? '') ?>" onclick="ojtCpOpen(this,'Lunch End','#fbbf24')">
+                  <button type="button" class="lh-lunch-clear-btn" onclick="clearLunch()" title="No lunch break">Clear</button>
+                </div>
+              </div>
+            </div>
+            <!-- Result chips -->
+            <div class="tio-result-bar lh-tio-chips" id="tio-result-bar" style="display:none;">
+              <div class="tio-chip lh-tio-chip lh-tio-chip-primary tio-chip-primary">
+                <div class="tio-chip-val lh-chip-val" id="tio-net">–</div>
+                <div class="tio-chip-lbl lh-chip-lbl">Net</div>
+              </div>
+              <div class="tio-chip lh-tio-chip">
+                <div class="tio-chip-val lh-chip-val" id="tio-gross">–</div>
+                <div class="tio-chip-lbl lh-chip-lbl">Gross</div>
+              </div>
+              <div class="tio-chip lh-tio-chip">
+                <div class="tio-chip-val lh-chip-val" id="tio-deduct">–</div>
+                <div class="tio-chip-lbl lh-chip-lbl">Deducted</div>
+              </div>
+            </div>
+            <div class="tio-error lh-tio-error" id="tio-error" style="display:none;"></div>
+          </div>
+        </div>
+
+        <!-- Remarks -->
+        <div class="lh-field-group" style="margin-top:14px;">
+          <div class="lh-field-label">Remarks / Tasks / Notes</div>
+          <textarea id="remarks" name="remarks" class="lh-textarea" rows="4"><?= htmlspecialchars($log['remarks'] ?? '') ?></textarea>
+        </div>
+
+        <input type="hidden" name="time_in" id="form_time_in" value="<?= htmlspecialchars($log['time_in'] ?? '') ?>">
+        <input type="hidden" name="time_out" id="form_time_out" value="<?= htmlspecialchars($log['time_out'] ?? '') ?>">
+        <div id="breaks-hidden-container"></div>
+
+        <div class="lh-btn-row">
+          <button type="submit" id="edit-submit-btn" class="lh-btn-primary">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+              <polyline points="20 6 9 17 4 12" />
+            </svg>
+            Save Changes
+          </button>
+          <a href="index.php<?= $ret_scroll > 0 ? '?scroll=' . $ret_scroll . '#day-' . htmlspecialchars($log['log_date']) : '#day-' . htmlspecialchars($log['log_date']) ?>" class="lh-btn-cancel">Cancel</a>
+        </div>
+      </form>
+    </div>
+
+  </div><!-- /lh-wrap -->
+  <style>
+    /* ── Layout ─────────────────────────────────────────────── */
+    .lh-wrap {
+      max-width: 560px;
+      margin: 0 auto;
+      padding: 24px 16px 60px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .lh-back-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      text-decoration: none;
+      padding: 5px 0;
+      transition: color 0.15s;
+    }
+
+    .lh-back-btn:hover {
+      color: var(--accent);
+    }
+
+    .lh-page-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-top: 10px;
+    }
+
+    .lh-page-icon {
+      font-size: 2rem;
+      line-height: 1;
+    }
+
+    .lh-eyebrow {
+      font-size: 0.62rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--accent);
+      font-weight: 600;
+      margin-bottom: 2px;
+    }
+
+    .lh-title {
+      font-size: 1.45rem;
+      font-weight: 700;
+      color: var(--text);
+      font-family: var(--font-head, inherit);
+      margin: 0;
+      line-height: 1.1;
+    }
+
+    /* ── Card ────────────────────────────────────────────────── */
+    .lh-card {
+      background: var(--surface);
+      border: 1px solid var(--border2);
+      border-radius: 18px;
+      padding: 22px 22px 20px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    /* ── Fields ──────────────────────────────────────────────── */
+    .lh-field-grid {
+      display: grid;
+      grid-template-columns: 1fr 72px 72px;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+
+    .lh-field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .lh-field-label {
+      font-size: 0.62rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-light);
+      font-weight: 500;
+    }
+
+    .lh-input-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .lh-input-date svg {
+      position: absolute;
+      left: 11px;
+      color: var(--text-muted);
+      pointer-events: none;
+    }
+
+    .lh-input-date input[type="date"] {
+      padding-left: 30px;
+      width: 100%;
+      box-sizing: border-box;
+    }
+
+    .lh-num-input {
+      background: var(--surface2);
+      border: 1.5px solid var(--border2);
+      border-radius: 10px;
+      padding: 9px 10px;
+      font-size: 1.15rem;
+      font-weight: 700;
+      font-family: var(--font-head, inherit);
+      color: var(--text);
+      width: 100%;
+      box-sizing: border-box;
+      text-align: center;
+      transition: border-color 0.2s;
+    }
+
+    .lh-num-input:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    .lh-time-preview {
+      font-size: 0.75rem;
+      color: var(--accent-dk);
+      font-weight: 600;
+      min-height: 1.1em;
+      margin-bottom: 14px;
+      padding-left: 2px;
+    }
+
+    /* ── TIO ─────────────────────────────────────────────────── */
+    .lh-tio-section {
+      border: 1px solid var(--border2);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+
+    .lh-tio-toggle {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 13px 16px;
+      background: none;
+      border: none;
+      cursor: pointer;
+      text-align: left;
+      color: var(--text);
+      transition: background 0.15s;
+      box-shadow: none;
+      border-radius: 0;
+    }
+
+    .lh-tio-toggle:hover {
+      background: var(--surface2);
+      transform: none;
+      box-shadow: none;
+    }
+
+    .lh-tio-toggle[aria-expanded="true"] .lh-tio-chevron {
+      transform: rotate(90deg);
+    }
+
+    .lh-tio-toggle-inner {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .lh-tio-icon {
+      font-size: 1.1rem;
+    }
+
+    .lh-optional-badge {
+      display: inline-block;
+      font-size: 0.55rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--accent);
+      font-weight: 700;
+      margin-bottom: 2px;
+    }
+
+    .lh-tio-title {
+      display: block;
+      font-size: 0.88rem;
+      font-weight: 600;
+      color: var(--text);
+      font-family: var(--font-head, inherit);
+    }
+
+    .lh-tio-chevron {
+      color: var(--text-muted);
+      transition: transform 0.25s ease;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+    }
+
+    .lh-tio-body {
+      padding: 0 16px 18px;
+      border-top: 1px solid var(--border);
+      background: var(--bg);
+    }
+
+    .lh-tio-info {
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      margin: 12px 0 14px;
+      line-height: 1.55;
+    }
+
+    .lh-tio-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 4px 0;
+    }
+
+    .lh-dot-label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.68rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      width: 68px;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+
+    .lh-tio-field-wrap {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+
+    .lh-tio-field-wrap-lunch {
+      flex-wrap: nowrap;
+    }
+
+    .lh-tio-input {
+      font-size: 0.95rem;
+      font-weight: 600;
+      font-family: var(--font-body);
+      color: var(--text);
+      background: var(--surface);
+      border: 1.5px solid var(--border2);
+      border-radius: 9px;
+      padding: 7px 11px;
+      width: 108px;
+      cursor: pointer;
+      box-sizing: border-box;
+      transition: border-color 0.2s;
+    }
+
+    .lh-tio-input:hover {
+      border-color: var(--accent);
+    }
+
+    .lh-tio-input-sm {
+      width: 90px;
+    }
+
+    .lh-now-btn {
+      background: none;
+      border: 1px solid var(--border2);
+      border-radius: 99px;
+      font-size: 0.62rem;
+      color: var(--text-muted);
+      padding: 4px 11px;
+      cursor: pointer;
+      transition: all 0.15s;
+      font-family: var(--font-body);
+    }
+
+    .lh-now-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: none;
+      box-shadow: none;
+      transform: none;
+    }
+
+    .lh-lunch-clear-btn {
+      background: none;
+      border: 1px solid var(--border2);
+      border-radius: 99px;
+      font-size: 0.62rem;
+      color: var(--text-muted);
+      padding: 4px 11px;
+      cursor: pointer;
+      transition: all 0.15s;
+      font-family: var(--font-body);
+    }
+
+    .lh-lunch-clear-btn:hover {
+      border-color: #f87171;
+      color: #f87171;
+      background: none;
+      box-shadow: none;
+      transform: none;
+    }
+
+    .lh-field-hint {
+      font-size: 0.65rem;
+      color: var(--text-muted);
+      opacity: 0.7;
+      width: 100%;
+      padding-left: 74px;
+    }
+
+    .lh-tio-divider {
+      height: 1px;
+      background: var(--border);
+      margin: 6px 0;
+    }
+
+    .lh-tio-chips {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 14px;
+    }
+
+    .lh-tio-chip {
+      flex: 1;
+      min-width: 72px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 9px 10px;
+      border-radius: 11px;
+      border: 1.5px solid var(--border2);
+      background: var(--surface);
+    }
+
+    .lh-tio-chip-primary {
+      border-color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+    }
+
+    .lh-chip-val {
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: var(--accent);
+      font-family: var(--font-head, var(--font-body));
+      white-space: nowrap;
+    }
+
+    .lh-chip-lbl {
+      font-size: 0.58rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .lh-tio-error {
+      font-size: 0.75rem;
+      color: #f87171;
+      margin-top: 10px;
+      padding: 8px 12px;
+      background: rgba(248, 113, 113, 0.08);
+      border-radius: 8px;
+    }
+
+    /* ── Textarea ─────────────────────────────────────────────── */
+    .lh-textarea {
+      width: 100%;
+      box-sizing: border-box;
+      background: var(--surface2);
+      border: 1.5px solid var(--border2);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 0.88rem;
+      color: var(--text);
+      font-family: var(--font-body);
+      line-height: 1.55;
+      resize: vertical;
+      transition: border-color 0.2s;
+    }
+
+    .lh-textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    .lh-textarea::placeholder {
+      color: var(--text-light);
+    }
+
+    /* ── Buttons ─────────────────────────────────────────────── */
+    .lh-btn-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 18px;
+    }
+
+    .lh-btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--accent);
+      color: var(--on-accent);
+      border: none;
+      border-radius: 10px;
+      padding: 10px 18px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      font-family: var(--font-body);
+      cursor: pointer;
+      box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 35%, transparent);
+      transition: filter 0.15s, transform 0.15s;
+    }
+
+    .lh-btn-primary:hover {
+      filter: brightness(1.08);
+      transform: translateY(-1px);
+      box-shadow: 0 5px 14px color-mix(in srgb, var(--accent) 35%, transparent);
+    }
+
+    .lh-btn-cancel {
+      display: inline-flex;
+      align-items: center;
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      font-family: var(--font-body);
+      color: var(--text-muted);
+      text-decoration: none;
+      border: 1.5px solid var(--border2);
+      background: var(--surface2);
+      transition: all 0.15s;
+    }
+
+    .lh-btn-cancel:hover {
+      color: var(--text);
+      border-color: var(--border);
+      background: var(--surface);
+      transform: translateY(-1px);
+    }
+
+    /* ── TIO compat shims ─────────────────────────────────────── */
+    .tio-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      display: inline-block;
+    }
+
+    .tio-sep {
+      color: var(--text-muted);
+      font-size: 0.85rem;
+    }
+
+    .tio-result-bar {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 14px;
+    }
+
+    .tio-chip {
+      flex: 1;
+      min-width: 72px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 9px 10px;
+      border-radius: 11px;
+      border: 1.5px solid var(--border2);
+      background: var(--surface);
+    }
+
+    .tio-chip-primary {
+      border-color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+    }
+
+    .tio-chip-val {
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: var(--accent);
+      font-family: var(--font-head, var(--font-body));
+    }
+
+    .tio-chip-lbl {
+      font-size: 0.58rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .tio-error {
+      font-size: 0.75rem;
+      color: #f87171;
+      margin-top: 10px;
+      padding: 8px 12px;
+      background: rgba(248, 113, 113, 0.08);
+      border-radius: 8px;
+    }
+
+    .tio-divider {
+      height: 1px;
+      background: var(--border);
+      margin: 6px 0;
+    }
+
+    .tio-rows {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .tio-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .tio-field-wrap {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .tio-dot-label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.68rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      width: 68px;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+
+    .tio-input {
+      font-size: 0.95rem;
+      font-weight: 600;
+      font-family: var(--font-body);
+      color: var(--text);
+      background: var(--surface);
+      border: 1.5px solid var(--border2);
+      border-radius: 9px;
+      padding: 7px 11px;
+      width: 108px;
+      cursor: pointer;
+      box-sizing: border-box;
+      transition: border-color 0.2s;
+    }
+
+    .tio-input:hover {
+      border-color: var(--accent);
+    }
+
+    .tio-input-sm {
+      width: 90px;
+      min-width: 80px;
+    }
+
+    .tio-now-btn {
+      background: none;
+      border: 1px solid var(--border2);
+      border-radius: 99px;
+      font-size: 0.62rem;
+      color: var(--text-muted);
+      padding: 4px 11px;
+      cursor: pointer;
+      transition: all 0.15s;
+      font-family: var(--font-body);
+    }
+
+    .tio-now-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: none;
+      box-shadow: none;
+      transform: none;
+    }
+
+    .tio-add-break-btn {
+      font-size: .72rem;
+      font-weight: 600;
+      color: var(--accent);
+      background: none;
+      border: 1.5px dashed var(--accent);
+      border-radius: 99px;
+      padding: 5px 14px;
+      cursor: pointer;
+      font-family: var(--font-body);
+      margin-top: 4px;
+      transition: background .15s, color .15s;
+    }
+
+    .tio-add-break-btn:hover {
+      background: var(--accent);
+      color: var(--on-accent);
+    }
+
+    .tio-remove-break-btn {
+      font-size: 1rem;
+      font-weight: 700;
+      line-height: 1;
+      color: var(--text-light);
+      background: none;
+      border: 1px solid var(--border2);
+      border-radius: 50%;
+      width: 24px;
+      height: 24px;
+      cursor: pointer;
+      padding: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: all .15s;
+      font-family: var(--font-body);
+    }
+
+    .tio-remove-break-btn:hover {
+      color: #f87171;
+      border-color: #f87171;
+    }
+
+    .tio-field-hint {
+      font-size: 0.65rem;
+      color: var(--text-muted);
+      opacity: 0.7;
+      width: 100%;
+      margin-top: 2px;
+    }
+
+    /* ── Responsive ───────────────────────────────────────────── */
+    @media (max-width: 500px) {
+      .lh-wrap {
+        padding: 16px 12px 60px;
+      }
+
+      .lh-field-grid {
+        grid-template-columns: 1fr 0.5fr 0.5fr;
+        gap: 8px;
+      }
+
+      .lh-field-label {
+        font-size: 0.58rem;
+      }
+
+      .lh-tio-body {
+        padding: 0 12px 16px;
+      }
+
+      .lh-tio-input {
+        width: 100%;
+      }
+
+      .lh-tio-input-sm {
+        width: calc(50% - 20px);
+      }
+
+      .lh-tio-field-wrap-lunch {
+        flex-wrap: wrap;
+      }
+
+      .lh-field-hint {
+        padding-left: 0;
+      }
+
+      .tio-input:not(.tio-input-sm) {
+        width: 100%;
+      }
+
+      .tio-input-sm {
+        width: calc(50% - 20px);
+      }
+
+      .tio-now-btn {
+        padding: 8px 12px;
+        min-height: 38px;
+        font-size: 0.72rem;
+      }
+    }
+  </style>
+  <script>
+    // ── TIO user-edit flag: only true if the user explicitly changes a time field ──
+    var tioUserEdited = false;
+
+    function clearLunch() {
+      var lsEl = document.getElementById('tio_lunch_s');
+      var leEl = document.getElementById('tio_lunch_e');
+      if (lsEl) {
+        lsEl.value = '';
+        delete lsEl.dataset.raw;
+        lsEl.dispatchEvent(new Event('change', {
+          bubbles: true
+        }));
+      }
+      if (leEl) {
+        leEl.value = '';
+        delete leEl.dataset.raw;
+        leEl.dispatchEvent(new Event('change', {
+          bubbles: true
+        }));
+      }
+      tioUserEdited = true;
+      recalcTio();
+    }
+
+    function toggleTio(btn) {
+      var body = document.getElementById('tio-body');
+      var exp = btn.getAttribute('aria-expanded') === 'true';
+      btn.setAttribute('aria-expanded', String(!exp));
+      body.style.display = exp ? 'none' : 'block';
+    }
+
+    function updatePreview() {
+      var h = parseInt(document.getElementById('hours')?.value) || 0;
+      var m = parseInt(document.getElementById('minutes')?.value) || 0;
+      var p = document.getElementById('time-preview');
+      if (!p) return;
+      p.textContent = (h || m) ? '→ ' + (h && m ? h + 'h ' + m + 'm' : h ? h + 'h' : m + 'm') + ' total' : '';
+    }
+    document.getElementById('hours')?.addEventListener('input', updatePreview);
+    document.getElementById('minutes')?.addEventListener('input', updatePreview);
+    updatePreview();
+
+    function toMins(s) {
+      if (!s) return null;
+      var p = s.split(':').map(Number);
+      return isNaN(p[0]) || isNaN(p[1]) ? null : p[0] * 60 + p[1];
+    }
+
+    function fmtDur(m) {
+      if (m === null || m < 0) return '–';
+      var h = Math.floor(m / 60),
+        mn = m % 60;
+      return (h ? h + 'h ' : '') + (mn ? mn + 'm' : (h ? '' : '0m'));
+    }
+
+    function getRaw(id) {
+      var el = document.getElementById(id);
+      if (!el) return null;
+      return el.dataset.raw || (el.value && el.value.match(/^\d{2}:\d{2}$/) ? el.value : null) || null;
+    }
+
+    // Recalc net hours from TIO fields. Only updates hours/minutes inputs if the
+    // user has explicitly edited a TIO field (tioUserEdited = true).
+    function recalcTio() {
+      var inM = toMins(getRaw('tio_in'));
+      var outM = toMins(getRaw('tio_out'));
+      var lsM = toMins(getRaw('tio_lunch_s'));
+      var leM = toMins(getRaw('tio_lunch_e'));
+      var bar = document.getElementById('tio-result-bar');
+      var errEl = document.getElementById('tio-error');
+      if (inM === null) {
+        if (bar) bar.style.display = 'none';
+        return;
+      }
+      if (outM === null) {
+        if (bar) bar.style.display = 'flex';
+        document.getElementById('tio-net').textContent = '…';
+        document.getElementById('tio-gross').textContent = '…';
+        document.getElementById('tio-deduct').textContent = '–';
+        if (errEl) {
+          errEl.style.display = 'block';
+          errEl.textContent = '⏳ Clocked in — waiting for Clock Out';
+        }
+        return;
+      }
+      if (errEl) errEl.style.display = 'none';
+      var grossMins = outM >= inM ? outM - inM : (outM + 1440 - inM); // handle overnight
+      var adjOut = outM < inM ? outM + 1440 : outM; // adjusted out for clipping
+      var lunchMins = 0;
+      if (lsM !== null && leM !== null && leM > lsM) {
+        var ls = lsM,
+          le = leM;
+        if (adjOut > 1440) {
+          if (ls < inM) ls += 1440;
+          if (le < inM) le += 1440;
+        } // push post-midnight lunch forward
+        var effLs = Math.max(ls, inM),
+          effLe = Math.min(le, adjOut);
+        lunchMins = Math.max(0, effLe - effLs);
+      }
+      var breakMins = 0;
+      getBreaks().forEach(function(b) {
+        var bs = toMins(b.start),
+          be = toMins(b.end);
+        if (bs !== null && be !== null && be > bs) breakMins += be - bs;
+      });
+      var deduct = lunchMins + breakMins;
+      var netMins = Math.max(0, grossMins - deduct);
+      if (bar) bar.style.display = 'flex';
+      document.getElementById('tio-gross').textContent = fmtDur(grossMins);
+      document.getElementById('tio-deduct').textContent = deduct > 0 ? '-' + fmtDur(deduct) : '–';
+      document.getElementById('tio-net').textContent = fmtDur(netMins);
+      // Only push calculated value into hours/minutes if the user deliberately changed TIO
+      if (tioUserEdited) {
+        document.getElementById('hours').value = Math.floor(netMins / 60);
+        document.getElementById('minutes').value = netMins % 60;
+        updatePreview();
+      }
+      if (grossMins <= 0 && errEl) {
+        errEl.style.display = 'block';
+        errEl.textContent = '⚠ Time Out must be after Time In.';
+      }
+    }
+
+    // Single set of change listeners — sets flag then recalcs
+    ['tio_in', 'tio_out', 'tio_lunch_s', 'tio_lunch_e'].forEach(function(id) {
+      var el = document.getElementById(id);
+      if (el) el.addEventListener('change', function() {
+        tioUserEdited = true;
+        recalcTio();
+        syncBreaksHidden();
+        updateEditSubmitLabel();
+      });
+    });
+
+    /* ── Dynamic submit button label ── */
+    function updateEditSubmitLabel() {
+      var btn = document.getElementById('edit-submit-btn');
+      if (!btn) return;
+      var inEl = document.getElementById('tio_in');
+      var outEl = document.getElementById('tio_out');
+      var hasIn = inEl && !!(inEl.dataset.raw || inEl.value.trim());
+      var hasOut = outEl && !!(outEl.dataset.raw || outEl.value.trim());
+      var dbHasOut = <?= !empty($log['time_out']) ? 'true' : 'false' ?>;
+      if (!dbHasOut) {
+        if (hasIn && !hasOut) {
+          btn.textContent = 'Clock In';
+        } else if (hasIn && hasOut) {
+          btn.textContent = 'Clock Out & Save';
+        } else {
+          btn.textContent = 'Save Changes';
+        }
+      }
+    }
+    document.addEventListener('DOMContentLoaded', updateEditSubmitLabel);
+
+    // syncTioFields: always copies visible TIO inputs → hidden form fields on submit.
+    // The hidden fields are PHP-prefilled from DB, so this is safe — we just ensure
+    // any clock-picker changes are captured. Hours/minutes are only auto-calculated
+    // when tioUserEdited=true (user explicitly changed a time field).
+    function syncTioFields() {
+      var fi = document.getElementById('form_time_in');
+      var fo = document.getElementById('form_time_out');
+      var inEl = document.getElementById('tio_in'),
+        outEl = document.getElementById('tio_out');
+      var lsEl = document.getElementById('tio_lunch_s');
+      var leEl = document.getElementById('tio_lunch_e');
+
+      // Always write back from visible inputs so clock-picker selections are saved
+      if (fi) fi.value = (inEl && (inEl.dataset.raw || (inEl.value && inEl.value.match(/^\d{2}:\d{2}$/) ? inEl.value : ''))) || '';
+      if (fo) fo.value = (outEl && (outEl.dataset.raw || (outEl.value && outEl.value.match(/^\d{2}:\d{2}$/) ? outEl.value : ''))) || '';
+
+      // Handle lunch fields
+      var lsInput = document.querySelector('input[name="lunch_start"]');
+      var leInput = document.querySelector('input[name="lunch_end"]');
+      if (lsInput && lsEl) lsInput.value = lsEl.dataset.raw || (lsEl.value && lsEl.value.match(/^\d{2}:\d{2}$/) ? lsEl.value : '') || '';
+      if (leInput && leEl) leInput.value = leEl.dataset.raw || (leEl.value && leEl.value.match(/^\d{2}:\d{2}$/) ? leEl.value : '') || '';
+
+      syncBreaksHidden();
+    }
+    document.querySelector('form')?.addEventListener('submit', syncTioFields);
+
+    // "Now" quick-set button on individual time fields
+    window.ojtCpNowDirect = function(id) {
+      tioUserEdited = true;
+      var now = new Date();
+      var h24 = now.getHours(),
+        mn = now.getMinutes();
+      var raw = String(h24).padStart(2, '0') + ':' + String(mn).padStart(2, '0');
+      var el = document.getElementById(id);
+      if (!el) return;
+      el.dataset.raw = raw;
+      var fmt = localStorage.getItem('ojt-time-format') || '24h';
+      if (fmt === '12h') {
+        var isPm = h24 >= 12,
+          h12 = h24 % 12 || 12;
+        el.value = h12 + ':' + String(mn).padStart(2, '0') + ' ' + (isPm ? 'PM' : 'AM');
+      } else {
+        el.value = raw;
+      }
+      el.dispatchEvent(new Event('change', {
+        bubbles: true
+      }));
+    };
+
+    var breakCount = 0;
+
+    function addBreak(initStart, initEnd) {
+      var idx = breakCount++;
+      var list = document.getElementById('tio-breaks-list');
+      var row = document.createElement('div');
+      row.className = 'tio-break-row';
+      row.id = 'break-row-' + idx;
+      var wrap = document.createElement('div');
+      wrap.className = 'tio-field-wrap';
+      wrap.style.cssText = 'gap:6px;margin-bottom:6px;';
+      var lbl = document.createElement('span');
+      lbl.style.cssText = 'font-size:.7rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:.04em;width:40px;flex-shrink:0;';
+      lbl.textContent = 'Break ' + (idx + 1);
+      var inpS = document.createElement('input');
+      inpS.type = 'text';
+      inpS.inputMode = 'none';
+      inpS.autocomplete = 'off';
+      inpS.id = 'break_s_' + idx;
+      inpS.className = 'tio-input tio-input-sm';
+      inpS.placeholder = '15:00';
+      if (initStart) {
+        inpS.value = initStart;
+        if (initStart.match(/^\d{2}:\d{2}$/)) inpS.dataset.raw = initStart;
+      }
+      (function(i, el) {
+        el.addEventListener('click', function() {
+          ojtCpOpen(el, 'Break ' + (i + 1) + ' Start', '#34d399');
+        });
+      })(idx, inpS);
+      inpS.addEventListener('change', function() {
+        tioUserEdited = true;
+        recalcTio();
+        syncBreaksHidden();
+      });
+      var sep = document.createElement('span');
+      sep.className = 'tio-sep';
+      sep.textContent = '–';
+      var inpE = document.createElement('input');
+      inpE.type = 'text';
+      inpE.inputMode = 'none';
+      inpE.autocomplete = 'off';
+      inpE.id = 'break_e_' + idx;
+      inpE.className = 'tio-input tio-input-sm';
+      inpE.placeholder = '15:15';
+      if (initEnd) {
+        inpE.value = initEnd;
+        if (initEnd.match(/^\d{2}:\d{2}$/)) inpE.dataset.raw = initEnd;
+      }
+      (function(i, el) {
+        el.addEventListener('click', function() {
+          ojtCpOpen(el, 'Break ' + (i + 1) + ' End', '#34d399');
+        });
+      })(idx, inpE);
+      inpE.addEventListener('change', function() {
+        tioUserEdited = true;
+        recalcTio();
+        syncBreaksHidden();
+      });
+      var remBtn = document.createElement('button');
+      remBtn.type = 'button';
+      remBtn.className = 'tio-remove-break-btn';
+      remBtn.title = 'Remove';
+      remBtn.textContent = '×';
+      (function(i) {
+        remBtn.addEventListener('click', function() {
+          tioUserEdited = true;
+          removeBreak(i);
+        });
+      })(idx);
+      wrap.appendChild(lbl);
+      wrap.appendChild(inpS);
+      wrap.appendChild(sep);
+      wrap.appendChild(inpE);
+      wrap.appendChild(remBtn);
+      row.appendChild(wrap);
+      list.appendChild(row);
+    }
+
+    function removeBreak(idx) {
+      var r = document.getElementById('break-row-' + idx);
+      if (r) r.remove();
+      recalcTio();
+    }
+
+    function getBreaks() {
+      var b = [];
+      document.querySelectorAll('.tio-break-row').forEach(function(row) {
+        var id = row.id.replace('break-row-', '');
+        var sEl = document.getElementById('break_s_' + id),
+          eEl = document.getElementById('break_e_' + id);
+        b.push({
+          start: (sEl && (sEl.dataset.raw || sEl.value)) || '',
+          end: (eEl && (eEl.dataset.raw || eEl.value)) || ''
+        });
+      });
+      return b;
+    }
+
+    function syncBreaksHidden() {
+      var c = document.getElementById('breaks-hidden-container');
+      if (!c) return;
+      c.innerHTML = '';
+      getBreaks().forEach(function(b, i) {
+        var hs = document.createElement('input');
+        hs.type = 'hidden';
+        hs.name = 'breaks[' + i + '][start]';
+        hs.value = b.start;
+        c.appendChild(hs);
+        var he = document.createElement('input');
+        he.type = 'hidden';
+        he.name = 'breaks[' + i + '][end]';
+        he.value = b.end;
+        c.appendChild(he);
+      });
+    }
+
+    // Global time format sync function
+    window.syncTimeFormat = function(newFormat) {
+      localStorage.setItem('ojt-time-format', newFormat);
+      if (typeof ojtCpSetFormat === 'function') ojtCpSetFormat(newFormat);
+      if (typeof ojtRefreshAllDisplays === 'function') ojtRefreshAllDisplays(newFormat);
+
+      // Update all visible time inputs
+      document.querySelectorAll('.tio-input').forEach(function(input) {
+        var raw = input.dataset.raw;
+        if (raw && raw.match(/^\d{2}:\d{2}$/)) {
+          if (newFormat === '12h') {
+            var parts = raw.split(':').map(Number);
+            var h24 = parts[0],
+              mn = parts[1];
+            var isPm = h24 >= 12;
+            var h12 = h24 % 12 || 12;
+            input.value = h12 + ':' + String(mn).padStart(2, '0') + ' ' + (isPm ? 'PM' : 'AM');
+          } else {
+            input.value = raw;
+          }
+        }
+      });
+    };
+
+    // Listen for storage events (changes from other tabs)
+    window.addEventListener('storage', function(e) {
+      if (e.key === 'ojt-time-format') {
+        syncTimeFormat(e.newValue);
+      }
+    });
+
+    document.addEventListener('DOMContentLoaded', function() {
+      var fmt = localStorage.getItem('ojt-time-format') || '24h';
+
+      // Set data-raw on PHP-prefilled tio inputs (DB always stores 24h HH:MM)
+      ['tio_in', 'tio_out', 'tio_lunch_s', 'tio_lunch_e'].forEach(function(id) {
+        var el = document.getElementById(id);
+        if (el && el.value && el.value.match(/^\d{2}:\d{2}$/)) {
+          el.dataset.raw = el.value;
+          // Format for display if in 12h mode
+          if (fmt === '12h') {
+            var parts = el.value.split(':').map(Number);
+            var h24 = parts[0],
+              mn = parts[1];
+            var isPm = h24 >= 12;
+            var h12 = h24 % 12 || 12;
+            el.value = h12 + ':' + String(mn).padStart(2, '0') + ' ' + (isPm ? 'PM' : 'AM');
+          }
+        }
+      });
+
+      // Only auto-fill lunch 12:00–13:00 if this log has no time_in set yet (truly fresh).
+      // If time_in is already stored but lunch is null, the user intentionally has no lunch.
+      var lunchStored = <?= ($log['time_in'] !== null) ? 'true' : 'false' ?>;
+      var lsEl = document.getElementById('tio_lunch_s');
+      var leEl = document.getElementById('tio_lunch_e');
+      if (!lunchStored) {
+        if (lsEl && !lsEl.value) {
+          lsEl.dataset.raw = '12:00';
+          lsEl.value = fmt === '12h' ? '12:00 PM' : '12:00';
+        }
+        if (leEl && !leEl.value) {
+          leEl.dataset.raw = '13:00';
+          leEl.value = fmt === '12h' ? '1:00 PM' : '13:00';
+        }
+      }
+
+      // Restore saved breaks
+      var storedBreaks = <?= json_encode($stored_breaks) ?>;
+      if (storedBreaks && storedBreaks.length > 0) {
+        storedBreaks.forEach(function(b) {
+          // Format break times according to current format
+          var startFormatted = b.start;
+          var endFormatted = b.end;
+          if (fmt === '12h' && b.start && b.start.match(/^\d{2}:\d{2}$/)) {
+            var parts = b.start.split(':').map(Number);
+            var h24 = parts[0],
+              mn = parts[1];
+            var isPm = h24 >= 12;
+            var h12 = h24 % 12 || 12;
+            startFormatted = h12 + ':' + String(mn).padStart(2, '0') + ' ' + (isPm ? 'PM' : 'AM');
+          }
+          if (fmt === '12h' && b.end && b.end.match(/^\d{2}:\d{2}$/)) {
+            var parts = b.end.split(':').map(Number);
+            var h24 = parts[0],
+              mn = parts[1];
+            var isPm = h24 >= 12;
+            var h12 = h24 % 12 || 12;
+            endFormatted = h12 + ':' + String(mn).padStart(2, '0') + ' ' + (isPm ? 'PM' : 'AM');
+          }
+          addBreak(startFormatted || '', endFormatted || '');
+          // Store raw values
+          if (b.start) {
+            var sEl = document.getElementById('break_s_' + (breakCount - 1));
+            if (sEl) sEl.dataset.raw = b.start;
+          }
+          if (b.end) {
+            var eEl = document.getElementById('break_e_' + (breakCount - 1));
+            if (eEl) eEl.dataset.raw = b.end;
+          }
+        });
+      }
+
+      // Auto-open TIO section if time_in already set in DB — recalc display only,
+      // do NOT overwrite hours because tioUserEdited is still false here.
+      var inEl = document.getElementById('tio_in');
+      if (inEl && inEl.value) {
+        var btn = document.getElementById('tio-toggle-btn');
+        var body = document.getElementById('tio-body');
+        if (btn && body) {
+          btn.setAttribute('aria-expanded', 'true');
+          body.style.display = 'block';
+        }
+        recalcTio(); // shows result bar, but won't change hours/minutes (tioUserEdited=false)
+      }
+
+      // Apply time format display
+      if (typeof ojtRefreshAllDisplays === 'function') ojtRefreshAllDisplays(fmt);
+    });
+  </script>
+  <!-- Theme Switcher -->
+  <div class="theme-fab" id="themeFab">
+    <div class="theme-panel" id="themePanel">
+      <div class="theme-panel-title">Choose Theme</div>
+      <div class="theme-list">
+        <button class="theme-option" data-theme="light" onclick="setTheme('light')"><span class="theme-swatch" style="background:#f5f3ef;border-color:#e2ddd6;"></span> Light</button>
+        <button class="theme-option" data-theme="dark" onclick="setTheme('dark')"><span class="theme-swatch" style="background:#1c1c1c;border-color:#333;"></span> Dark</button>
+        <button class="theme-option" data-theme="midnight" onclick="setTheme('midnight')"><span class="theme-swatch" style="background:#131929;border-color:#253550;"></span> Midnight</button>
+        <button class="theme-option" data-theme="forest" onclick="setTheme('forest')"><span class="theme-swatch" style="background:#121f14;border-color:#274029;"></span> Forest</button>
+        <button class="theme-option" data-theme="rose" onclick="setTheme('rose')"><span class="theme-swatch" style="background:#fff0f3;border-color:#f9b8c4;"></span> Rose</button>
+        <button class="theme-option" data-theme="slate" onclick="setTheme('slate')"><span class="theme-swatch" style="background:#e8eef5;border-color:#94a3b8;"></span> Slate</button>
+        <button class="theme-option" data-theme="sunset" onclick="setTheme('sunset')"><span class="theme-swatch" style="background:#231507;border-color:#4f3018;"></span> Sunset</button>
+        <button class="theme-option" data-theme="arctic" onclick="setTheme('arctic')"><span class="theme-swatch" style="background:#e5f3fd;border-color:#90c4ec;"></span> Arctic</button>
+        <button class="theme-option" data-theme="lavender" onclick="setTheme('lavender')"><span class="theme-swatch" style="background:#ede9fe;border-color:#c4b5fd;"></span> Lavender</button>
+        <button class="theme-option" data-theme="mocha" onclick="setTheme('mocha')"><span class="theme-swatch" style="background:#2d201d;border-color:#503830;"></span> Mocha</button>
+        <button class="theme-option" data-theme="mono" onclick="setTheme('mono')"><span class="theme-swatch" style="background:#ffffff;border-color:#000000;"></span> Mono</button>
+        <button class="theme-option" data-theme="mono-black" onclick="setTheme('mono-black')"><span class="theme-swatch" style="background:#1c1c1c;border-color:#ffffff;"></span> Mono (Black)</button>
+      </div>
+    </div>
+    <button class="theme-fab-btn" onclick="toggleThemePanel()" title="Change theme">🎨</button>
+  </div>
+  <script>
+    (function() {
+      var s = localStorage.getItem('ojt-theme') || 'light';
+      document.documentElement.setAttribute('data-theme', s);
+      document.querySelectorAll('.theme-option').forEach(function(b) {
+        b.classList.toggle('active', b.dataset.theme === s);
+      });
+    })();
+
+    function setTheme(t) {
+      document.documentElement.setAttribute('data-theme', t);
+      localStorage.setItem('ojt-theme', t);
+      document.querySelectorAll('.theme-option').forEach(function(b) {
+        b.classList.toggle('active', b.dataset.theme === t);
+      });
+    }
+
+    function toggleThemePanel() {
+      document.getElementById('themePanel').classList.toggle('open');
+    }
+    document.addEventListener('click', function(e) {
+      var f = document.getElementById('themeFab');
+      if (f && !f.contains(e.target)) document.getElementById('themePanel').classList.remove('open');
+    });
+  </script>
+  <!-- ═══════════════════════════════════════════════════════
+     OJT Scroll Picker — iOS-style drum-roll time picker
+     ═══════════════════════════════════════════════════════ -->
+  <style id="ojt-cp-styles">
+    /* ── Popup overlay ── */
+    #ojt-cp-popup {
+      display: none;
+      position: fixed;
+      z-index: 99990;
+      inset: 0;
+      align-items: flex-end;
+      justify-content: center;
+    }
+
+    #ojt-cp-popup.open {
+      display: flex;
+    }
+
+    #ojt-cp-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.45);
+      backdrop-filter: blur(3px);
+      -webkit-backdrop-filter: blur(3px);
+    }
+
+    #ojt-cp-box {
+      position: relative;
+      z-index: 1;
+      background: var(--surface, #1c1c1e);
+      border: 1px solid var(--border2, #3a3a3c);
+      width: 100%;
+      border-radius: 24px 24px 0 0;
+      padding: 0 0 max(20px, env(safe-area-inset-bottom));
+      box-shadow: 0 -8px 40px rgba(0, 0, 0, 0.3);
+      overflow: hidden;
+      transform: translateY(105%);
+      transition: transform 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+      will-change: transform;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #ojt-cp-popup.open #ojt-cp-box {
+      transform: translateY(0);
+    }
+
+    @media (min-width: 500px) {
+      #ojt-cp-popup {
+        align-items: center;
+      }
+
+      #ojt-cp-box {
+        width: min(320px, 92vw);
+        border-radius: 20px;
+        transform: scale(0.92) translateY(14px);
+        opacity: 0;
+        transition: transform 0.26s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
+        box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35), 0 4px 16px rgba(0, 0, 0, 0.15);
+      }
+
+      #ojt-cp-popup.open #ojt-cp-box {
+        transform: scale(1) translateY(0);
+        opacity: 1;
+      }
+
+      #ojt-cp-drag-handle {
+        display: none;
+      }
+    }
+
+    #ojt-cp-drag-handle {
+      display: flex;
+      justify-content: center;
+      padding: 12px 0 4px;
+    }
+
+    #ojt-cp-drag-handle span {
+      width: 36px;
+      height: 4px;
+      border-radius: 99px;
+      background: var(--border2, #555);
+      display: block;
+    }
+
+    #ojt-cp-inner {
+      padding: 0 20px 4px;
+    }
+
+    /* ── Header label ── */
+    #ojt-cp-label {
+      font-size: 0.68rem;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--text-muted, #888);
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding-top: 2px;
+    }
+
+    #ojt-cp-label-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent, #6366f1);
+      flex-shrink: 0;
+    }
+
+    /* ── Drum container ── */
+    #ojt-sp-drums-wrap {
+      position: relative;
+      height: 220px;
+      margin: 0 -4px;
+    }
+
+    /* Selection highlight: two hairline borders straddling center row */
+    #ojt-sp-sel-bar-top,
+    #ojt-sp-sel-bar-bot {
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      height: 1px;
+      background: var(--border2, rgba(128, 128, 128, 0.35));
+      z-index: 10;
+      pointer-events: none;
+    }
+
+    #ojt-sp-sel-bar-top {
+      top: calc(50% - 22px);
+    }
+
+    #ojt-sp-sel-bar-bot {
+      top: calc(50% + 22px);
+    }
+
+    /* Top/bottom fade: absolutely positioned, same bg as box, gradient to transparent */
+    #ojt-sp-fade-top,
+    #ojt-sp-fade-bot {
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 88px;
+      /* 2 rows */
+      pointer-events: none;
+      z-index: 9;
+    }
+
+    #ojt-sp-fade-top {
+      top: 0;
+      background: linear-gradient(to bottom,
+          var(--surface) 0%,
+          var(--surface) 30%,
+          transparent 100%);
+    }
+
+    #ojt-sp-fade-bot {
+      bottom: 0;
+      background: linear-gradient(to top,
+          var(--surface) 0%,
+          var(--surface) 30%,
+          transparent 100%);
+    }
+
+    /* Drum columns flex row */
+    #ojt-sp-drums {
+      display: flex;
+      align-items: stretch;
+      height: 220px;
+      padding: 0 8px;
+      box-sizing: border-box;
+    }
+
+    /* Individual drum column */
+    .ojt-sp-drum {
+      flex: 1;
+      overflow: hidden;
+      position: relative;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    .ojt-sp-drum:active {
+      cursor: grabbing;
+    }
+
+    /* The scrolling strip */
+    .ojt-sp-drum-inner {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      will-change: transform;
+    }
+
+    .ojt-sp-drum-inner.snapping {
+      transition: transform 0.18s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+    }
+
+    /* Each item cell */
+    .ojt-sp-item {
+      height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.55rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      font-family: var(--font-head, var(--font-body, sans-serif));
+      color: var(--text, #f0f0f0);
+      letter-spacing: -0.01em;
+      box-sizing: border-box;
+    }
+
+    /* Colon separator */
+    .ojt-sp-colon {
+      font-size: 1.7rem;
+      font-weight: 700;
+      color: var(--text-muted, #888);
+      flex-shrink: 0;
+      width: 24px;
+      text-align: center;
+      align-self: center;
+      position: relative;
+      z-index: 11;
+      line-height: 1;
+    }
+
+    /* AM/PM drum — narrower */
+    .ojt-sp-drum-ampm {
+      max-width: 68px;
+      flex: 0 0 68px;
+    }
+
+    .ojt-sp-drum-ampm .ojt-sp-item {
+      font-size: 1rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+    }
+
+    /* Vertical rule before AM/PM */
+    .ojt-sp-vr {
+      width: 1px;
+      height: 80px;
+      background: var(--border2, rgba(128, 128, 128, 0.3));
+      flex-shrink: 0;
+      align-self: center;
+      position: relative;
+      z-index: 11;
+      margin: 0 2px;
+    }
+
+    /* ── Now chip + actions ── */
+    .ojt-sp-now-row {
+      display: flex;
+      justify-content: center;
+      margin: 10px 0 8px;
+    }
+
+    .ojt-sp-now-chip {
+      font-size: 0.8rem;
+      font-weight: 600;
+      padding: 7px 28px;
+      border-radius: 99px;
+      border: 1.5px solid var(--border2, #555);
+      background: transparent;
+      color: var(--text-muted, #888);
+      cursor: pointer;
+      font-family: var(--font-body, sans-serif);
+      transition: all 0.15s;
+    }
+
+    .ojt-sp-now-chip:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .ojt-sp-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 4px;
+    }
+
+    .ojt-sp-btn {
+      flex: 1;
+      padding: 13px 10px;
+      min-height: 48px;
+      border-radius: 12px;
+      border: none;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: var(--font-body, sans-serif);
+      transition: all 0.15s;
+    }
+
+    .ojt-sp-btn-clear {
+      background: none;
+      color: var(--text-light, #888);
+      border: 1px solid var(--border2, #555);
+      flex: none;
+      padding: 13px 18px;
+    }
+
+    .ojt-sp-btn-clear:hover {
+      color: #f87171;
+      border-color: #f87171;
+    }
+
+    .ojt-sp-btn-ok {
+      background: var(--accent, #6366f1);
+      color: var(--on-accent);
+    }
+
+    .ojt-sp-btn-ok:hover {
+      filter: brightness(1.1);
+    }
+  </style>
+
+  <!-- ── Scroll Picker Popup DOM ── -->
+  <div id="ojt-cp-popup">
+    <div id="ojt-cp-backdrop"></div>
+    <div id="ojt-cp-box">
+      <div id="ojt-cp-drag-handle"><span></span></div>
+      <div id="ojt-cp-inner">
+
+        <div id="ojt-cp-label">
+          <span id="ojt-cp-label-dot"></span>
+          <span id="ojt-cp-label-text">Select Time</span>
+        </div>
+
+        <!-- Drum wrapper with overlay elements -->
+        <div id="ojt-sp-drums-wrap">
+          <div id="ojt-sp-sel-bar-top"></div>
+          <div id="ojt-sp-sel-bar-bot"></div>
+          <div id="ojt-sp-fade-top"></div>
+          <div id="ojt-sp-fade-bot"></div>
+
+          <div id="ojt-sp-drums">
+            <div class="ojt-sp-drum" id="ojt-sp-drum-h" data-drum="h">
+              <div class="ojt-sp-drum-inner" id="ojt-sp-inner-h"></div>
+            </div>
+            <div class="ojt-sp-colon">:</div>
+            <div class="ojt-sp-drum" id="ojt-sp-drum-m" data-drum="m">
+              <div class="ojt-sp-drum-inner" id="ojt-sp-inner-m"></div>
+            </div>
+            <div class="ojt-sp-vr" id="ojt-sp-ampm-vr" style="display:none;"></div>
+            <div class="ojt-sp-drum ojt-sp-drum-ampm" id="ojt-sp-drum-ap" data-drum="ap" style="display:none;">
+              <div class="ojt-sp-drum-inner" id="ojt-sp-inner-ap"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ojt-sp-now-row">
+          <button class="ojt-sp-now-chip" onclick="ojtCpNow()">Now</button>
+        </div>
+        <div class="ojt-sp-actions">
+          <button class="ojt-sp-btn ojt-sp-btn-clear" onclick="ojtCpClear()">✕</button>
+          <button class="ojt-sp-btn ojt-sp-btn-ok" onclick="ojtCpConfirm()">Done</button>
+        </div>
+        <div class="ojt-cp-fmt-hint">
+          <a href="settings.php" onclick="ojtCpClose()">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+            Change time format (12h/24h) in Settings
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+  <style>
+    .ojt-cp-fmt-hint {
+      text-align: center;
+      margin-top: 10px;
+      padding-bottom: 2px;
+    }
+
+    .ojt-cp-fmt-hint a {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 0.7rem;
+      color: var(--text-muted);
+      text-decoration: none;
+      opacity: 0.7;
+      transition: opacity 0.15s, color 0.15s;
+    }
+
+    .ojt-cp-fmt-hint a:hover {
+      opacity: 1;
+      color: var(--accent);
+      text-decoration: none;
+    }
+  </style>
+
+  <script>
+    (function() {
+      'use strict';
+
+      var ITEM_H = 44;
+      var VISIBLE = 5;
+      var PAD = Math.floor(VISIBLE / 2); // 2 blank rows above/below
+
+      var cpHour = 8,
+        cpMin = 0,
+        cpIsPm = false,
+        cpUse12h = false;
+      var targetInput = null,
+        onConfirmCb = null;
+
+      /* ─── Pad helper ─────────────────────── */
+      function p2(n) {
+        return String(n).padStart(2, '0');
+      }
+
+      /* ─── Item lists ─────────────────────── */
+      function hoursArr() {
+        var a = [];
+        if (cpUse12h) {
+          for (var h = 1; h <= 12; h++) a.push(p2(h));
+        } else {
+          for (var h = 0; h <= 23; h++) a.push(p2(h));
+        }
+        return a;
+      }
+
+      function minsArr() {
+        var a = [];
+        for (var m = 0; m <= 59; m++) a.push(p2(m));
+        return a;
+      }
+
+      function apArr() {
+        return ['AM', 'PM'];
+      }
+
+      /* ─── Build drum HTML ─────────────────── */
+      function buildDrumHTML(innerId, items) {
+        var el = document.getElementById(innerId);
+        if (!el) return;
+        var html = '';
+        // PAD phantom rows (empty, same height)
+        for (var i = 0; i < PAD; i++)
+          html += '<div class="ojt-sp-item" style="opacity:0;">' + (items[0] || '') + '</div>';
+        for (var j = 0; j < items.length; j++)
+          html += '<div class="ojt-sp-item">' + items[j] + '</div>';
+        for (var k = 0; k < PAD; k++)
+          html += '<div class="ojt-sp-item" style="opacity:0;">' + (items[items.length - 1] || '') + '</div>';
+        el.innerHTML = html;
+      }
+
+      /* ─── Drum state map ─────────────────── */
+      var DS = {}; // keyed by drum id ('h','m','ap')
+
+      function initDrum(drumId, innerId, items) {
+        var drumEl = document.getElementById(drumId);
+        var innerEl = document.getElementById(innerId);
+        if (!drumEl || !innerEl) return;
+
+        buildDrumHTML(innerId, items);
+
+        var s = {
+          drumEl: drumEl,
+          innerEl: innerEl,
+          count: items.length,
+          idx: 0,
+          curY: 0, // current translateY of inner (negative = scrolled down)
+          dragging: false,
+          startClientY: 0,
+          startY: 0,
+          prevClientY: 0,
+          prevT: 0,
+          vel: 0 // px/ms
+        };
+        DS[drumEl.dataset.drum] = s;
+
+        /* Pointer events (covers both mouse & touch) */
+        drumEl.addEventListener('pointerdown', function(e) {
+          e.preventDefault();
+          drumEl.setPointerCapture(e.pointerId);
+          s.dragging = true;
+          s.startClientY = e.clientY;
+          s.startY = s.curY;
+          s.prevClientY = e.clientY;
+          s.prevT = performance.now();
+          s.vel = 0;
+          innerEl.classList.remove('snapping');
+        });
+        drumEl.addEventListener('pointermove', function(e) {
+          if (!s.dragging) return;
+          var dy = e.clientY - s.startClientY;
+          var now = performance.now();
+          var dt = now - s.prevT || 1;
+          s.vel = (e.clientY - s.prevClientY) / dt;
+          s.prevClientY = e.clientY;
+          s.prevT = now;
+          var rawY = s.startY + dy;
+          // rubber-band clamp
+          var minY = -(s.count - 1) * ITEM_H;
+          var maxY = 0;
+          if (rawY > maxY) rawY = maxY + (rawY - maxY) * 0.25;
+          if (rawY < minY) rawY = minY + (rawY - minY) * 0.25;
+          applyY(s, rawY, false);
+        });
+        drumEl.addEventListener('pointerup', function(e) {
+          if (!s.dragging) return;
+          s.dragging = false;
+          // momentum flick
+          var flick = s.vel * 60;
+          snapTo(s, Math.round(-(s.curY + flick) / ITEM_H));
+        });
+        drumEl.addEventListener('pointercancel', function() {
+          if (s.dragging) {
+            s.dragging = false;
+            snapTo(s, Math.round(-s.curY / ITEM_H));
+          }
+        });
+
+        /* Wheel (desktop) */
+        drumEl.addEventListener('wheel', function(e) {
+          e.preventDefault();
+          snapTo(s, s.idx + (e.deltaY > 0 ? 1 : -1));
+        }, {
+          passive: false
+        });
+      }
+
+      function applyY(s, y, snap) {
+        s.curY = y;
+        if (snap) s.innerEl.classList.add('snapping');
+        else s.innerEl.classList.remove('snapping');
+        s.innerEl.style.transform = 'translateY(' + y + 'px)';
+      }
+
+      function snapTo(s, idx) {
+        idx = Math.max(0, Math.min(s.count - 1, idx));
+        s.idx = idx;
+        applyY(s, -idx * ITEM_H, true);
+        propagate(s);
+      }
+
+      function propagate(s) {
+        var key = s.drumEl.dataset.drum;
+        if (key === 'h') {
+          cpHour = cpUse12h ? s.idx + 1 : s.idx;
+        }
+        if (key === 'm') {
+          cpMin = s.idx;
+        }
+        if (key === 'ap') {
+          cpIsPm = s.idx === 1;
+        }
+      }
+
+      /* ─── Sync drums → state vars ─────────── */
+      function syncDrumsToState(animate) {
+        var hd = DS['h'],
+          md = DS['m'],
+          apd = DS['ap'];
+        if (hd) snapIdx(hd, cpUse12h ? cpHour - 1 : cpHour, animate);
+        if (md) snapIdx(md, cpMin, animate);
+        if (apd) snapIdx(apd, cpIsPm ? 1 : 0, animate);
+      }
+
+      function snapIdx(s, idx, animate) {
+        idx = Math.max(0, Math.min(s.count - 1, idx));
+        s.idx = idx;
+        applyY(s, -idx * ITEM_H, animate);
+      }
+
+      /* ─── Build / rebuild all drums ──────── */
+      function buildAll() {
+        var apDrum = document.getElementById('ojt-sp-drum-ap');
+        var apVr = document.getElementById('ojt-sp-ampm-vr');
+        var show = cpUse12h;
+        if (apDrum) apDrum.style.display = show ? '' : 'none';
+        if (apVr) apVr.style.display = show ? '' : 'none';
+
+        initDrum('ojt-sp-drum-h', 'ojt-sp-inner-h', hoursArr());
+        initDrum('ojt-sp-drum-m', 'ojt-sp-inner-m', minsArr());
+        initDrum('ojt-sp-drum-ap', 'ojt-sp-inner-ap', apArr());
+        syncDrumsToState(false);
+      }
+
+      /* ─── Public API ──────────────────────── */
+      window.ojtCpSetFormat = function(fmt) {
+        cpUse12h = fmt === '12h';
+        buildAll();
+      };
+
+      window.ojtCpNow = function() {
+        var now = new Date();
+        cpIsPm = now.getHours() >= 12;
+        cpHour = cpUse12h ? (now.getHours() % 12 || 12) : now.getHours();
+        cpMin = now.getMinutes();
+        syncDrumsToState(true);
+      };
+
+      window.ojtCpClear = function() {
+        if (targetInput) {
+          targetInput.value = '';
+          delete targetInput.dataset.raw;
+        }
+        if (typeof onConfirmCb === 'function') onConfirmCb('');
+        close_();
+      };
+
+      window.ojtCpConfirm = function() {
+        if (!targetInput) {
+          close_();
+          return;
+        }
+        var h24 = cpUse12h ? ((cpHour % 12) + (cpIsPm ? 12 : 0)) : cpHour;
+        var raw = p2(h24) + ':' + p2(cpMin);
+        targetInput.dataset.raw = raw;
+        if (cpUse12h) {
+          targetInput.value = (cpHour % 12 || 12) + ':' + p2(cpMin) + ' ' + (cpIsPm ? 'PM' : 'AM');
+        } else {
+          targetInput.value = raw;
+        }
+        targetInput.dispatchEvent(new Event('change', {
+          bubbles: true
+        }));
+        if (typeof onConfirmCb === 'function') onConfirmCb(raw);
+        close_();
+      };
+
+      function close_() {
+        var popup = document.getElementById('ojt-cp-popup');
+        popup.classList.remove('open');
+        targetInput = null;
+        onConfirmCb = null;
+        popup.addEventListener('transitionend', function handler() {
+          popup.removeEventListener('transitionend', handler);
+          if (!popup.classList.contains('open')) popup.style.display = '';
+        });
+      }
+      window.ojtCpClose = close_;
+
+      window.ojtCpOpen = function(input, labelText, dotColor, callback) {
+        targetInput = input;
+        onConfirmCb = callback || null;
+        var fmt = localStorage.getItem('ojt-time-format') || '24h';
+        var prevMode = cpUse12h;
+        cpUse12h = fmt === '12h';
+
+        var val = input.dataset.raw ||
+          (input.value && /^\d{2}:\d{2}$/.test(input.value) ? input.value : '') || '';
+        if (/^\d{2}:\d{2}$/.test(val)) {
+          var pts = val.split(':').map(Number);
+          var h24 = pts[0];
+          cpMin = pts[1];
+          cpIsPm = h24 >= 12;
+          cpHour = cpUse12h ? (h24 % 12 || 12) : h24;
+        } else {
+          ojtCpNow_internal();
+        }
+
+        document.getElementById('ojt-cp-label-text').textContent = labelText || 'Select Time';
+        document.getElementById('ojt-cp-label-dot').style.background = dotColor || 'var(--accent)';
+
+        if (prevMode !== cpUse12h) buildAll();
+        else syncDrumsToState(false);
+
+        var popup = document.getElementById('ojt-cp-popup');
+        popup.style.display = 'flex';
+        requestAnimationFrame(function() {
+          requestAnimationFrame(function() {
+            popup.classList.add('open');
+          });
+        });
+      };
+
+      function ojtCpNow_internal() {
+        var now = new Date();
+        cpIsPm = now.getHours() >= 12;
+        cpHour = cpUse12h ? (now.getHours() % 12 || 12) : now.getHours();
+        cpMin = now.getMinutes();
+      }
+
+      window.ojtRefreshAllDisplays = function(fmt) {
+        cpUse12h = fmt === '12h';
+        document.querySelectorAll('.tio-input').forEach(function(inp) {
+          var raw = inp.dataset.raw ||
+            (inp.value && /^\d{2}:\d{2}$/.test(inp.value) ? inp.value : '') || '';
+          if (!raw) return;
+          var pts = raw.split(':').map(Number);
+          var h24 = pts[0],
+            mn = pts[1];
+          inp.dataset.raw = raw;
+          if (cpUse12h) {
+            inp.value = (h24 % 12 || 12) + ':' + p2(mn) + ' ' + (h24 >= 12 ? 'PM' : 'AM');
+          } else {
+            inp.value = raw;
+            delete inp.dataset.raw;
+          }
+        });
+      };
+
+      /* ─── Backdrop close ─────────────────── */
+      document.getElementById('ojt-cp-backdrop').addEventListener('click', close_);
+
+      /* ─── Keyboard ───────────────────────── */
+      document.addEventListener('keydown', function(e) {
+        if (!document.getElementById('ojt-cp-popup').classList.contains('open')) return;
+        if (e.key === 'Escape') {
+          close_();
+          return;
+        }
+        if (e.key === 'Enter') {
+          window.ojtCpConfirm();
+          return;
+        }
+        var d = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+        if (!d) return;
+        e.preventDefault();
+        var hd = DS['h'],
+          md = DS['m'];
+        if (hd) snapTo(hd, hd.idx + d);
+      });
+
+      /* ─── Init ───────────────────────────── */
+      (function() {
+        var fmt = localStorage.getItem('ojt-time-format') || '24h';
+        cpUse12h = fmt === '12h';
+        ojtCpNow_internal();
+        buildAll();
+      })();
+
+    })();
+  </script>
+
+</body>
+
+</html>
