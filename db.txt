@@ -1,0 +1,1 @@
+ALTER TABLE page_visits ADD KEY idx_user_date (user_id, visited_at);

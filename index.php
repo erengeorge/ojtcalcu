@@ -53,7 +53,7 @@ $avg_row = $stmt_avg->fetch();
 $logged_days = intval($avg_row['logged_days'] ?? 0);
 $total_logged_hours = floatval($avg_row['total_hours'] ?? 0);
 
-// Hours actually earned so far (past + today only) — used for estimation
+// Hours actually earned so far (past + today only) - used for estimation
 $stmt_earned = $pdo->prepare("SELECT COALESCE(SUM(hours), 0) AS earned FROM time_logs WHERE user_id = ? AND log_date <= ?");
 $stmt_earned->execute([$user['id'], $today]);
 $earned_so_far = floatval($stmt_earned->fetch()['earned'] ?? 0);
@@ -68,7 +68,7 @@ $stmt_future_logs->execute([$user['id'], $today]);
 $future_logs = $stmt_future_logs->fetchAll();
 
 $future_absent_dates  = [];
-$future_logged_dates  = []; // already pre-logged — skip in day-walk
+$future_logged_dates  = []; // already pre-logged - skip in day-walk
 $future_logged_hours  = 0;  // hours already locked in for future days
 
 foreach ($future_logs as $fl) {
@@ -86,7 +86,7 @@ $future_absent_set = array_flip($future_absent_dates); // for O(1) lookup
 $remaining_for_estimate = max(0, $required - $earned_so_far - $future_logged_hours);
 
 if ($remaining <= 0) {
-  // User has completed all hours — always show this regardless of logged days
+  // User has completed all hours - always show this regardless of logged days
   $estimate_date   = "Completed! 🎉";
   $estimate_detail = "All hours fulfilled";
   $days_counter    = null;
@@ -124,10 +124,10 @@ if ($remaining <= 0) {
   if (!empty($future_absent_dates)) {
     $estimate_detail .= " (skipping " . count($future_absent_dates) . " pre-logged no dut" . (count($future_absent_dates) !== 1 ? 'ies' : 'y') . ")";
   }
-  // Work days still needed — already accounts for weekend setting and absences
+  // Work days still needed - already accounts for weekend setting and absences
   $days_counter = $work_days_needed;
 } else {
-  $estimate_date   = "—";
+  $estimate_date   = "-";
   $estimate_detail = "Need at least 3 logged days to estimate";
   $days_counter    = null;
 }
@@ -223,7 +223,7 @@ if (isset($_POST['bulk_edit_submit'])) {
     if ($insert_dates) {
       $ins = $pdo->prepare("INSERT IGNORE INTO time_logs (user_id, log_date, hours, remarks) VALUES (?, ?, ?, ?)");
       foreach ($insert_dates as $idate) {
-        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $idate)) continue;
+        if (!validLogDate($idate)) continue;
         $ins->execute([$user['id'], $idate, $computed_hours, $update_remarks ? $new_remarks : '']);
         $bulk_edited_count += $ins->rowCount();
       }
@@ -261,7 +261,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>OJT Calcu — Dashboard</title>
+  <title>OJT Calcu - Dashboard</title>
   <link rel="stylesheet" href="styles1.css?v=1.4">
   <link rel="stylesheet" href="loading.css?v=1.4">
   <link rel="icon" type="image/png" href="apple-touch-icon-1.png">
@@ -613,7 +613,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
       text-decoration: none;
     }
 
-    /* Tooltip via data-tip — appears below the icon */
+    /* Tooltip via data-tip - appears below the icon */
     .ojt-nav-icon-btn::after {
       content: attr(data-tip);
       position: absolute;
@@ -1403,7 +1403,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
           <span class="clockout-dot clockout-dot-red"></span>
           <div>
             <div class="clockout-banner-title">Forgot to clock out <?= htmlspecialchars($ppl_label) ?></div>
-            <div class="clockout-banner-sub">Clocked in at <strong id="co-forgot-time-in" data-raw="<?= htmlspecialchars($prev_pending_log['time_in']) ?>"><?= htmlspecialchars($prev_pending_log['time_in']) ?></strong> — no time out recorded</div>
+            <div class="clockout-banner-sub">Clocked in at <strong id="co-forgot-time-in" data-raw="<?= htmlspecialchars($prev_pending_log['time_in']) ?>"><?= htmlspecialchars($prev_pending_log['time_in']) ?></strong> - no time out recorded</div>
           </div>
         </div>
         <button class="clockout-btn clockout-btn-red" onclick="openForgotClockOutSheet()">Fix It</button>
@@ -1530,7 +1530,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
             forgot.classList.add('co-bar-visible');
             document.body.classList.add('has-co-bar');
 
-            // PHP told us both banners are present — stack forgot beneath today
+            // PHP told us both banners are present - stack forgot beneath today
             <?php if ($today_pending && $prev_pending_log): ?>
               if (today) {
                 var gap = 8;
@@ -1648,7 +1648,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
         <div class="co-drag-handle" style="display:flex;justify-content:center;padding:12px 0 8px;"><span style="width:36px;height:4px;border-radius:99px;background:var(--border2);display:block;"></span></div>
         <div style="padding:0 24px 8px;">
           <div style="font-size:0.68rem;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:var(--text-muted);margin-bottom:6px;">Clock Out</div>
-          <div style="font-size:1rem;font-weight:600;color:var(--text);margin-bottom:2px;">Today — <?= htmlspecialchars($today) ?></div>
+          <div style="font-size:1rem;font-weight:600;color:var(--text);margin-bottom:2px;">Today - <?= htmlspecialchars($today) ?></div>
           <div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:18px;">Clocked in: <strong id="co-sheet-time-in" data-raw="<?= htmlspecialchars($today_log['time_in']) ?>"><?= htmlspecialchars($today_log['time_in']) ?></strong></div>
 
           <label style="font-size:0.75rem;font-weight:600;color:var(--text-muted);display:block;margin-bottom:6px;">Time Out</label>
@@ -1657,7 +1657,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
             <button type="button" class="tio-now-btn" style="padding:8px 14px;font-size:0.75rem;" onclick="coSetNow()">Now</button>
           </div>
 
-          <label style="font-size:0.75rem;font-weight:600;color:var(--text-muted);display:block;margin-bottom:6px;">Lunch Break <span style="font-weight:400;opacity:0.7;">(optional — deducted from total)</span></label>
+          <label style="font-size:0.75rem;font-weight:600;color:var(--text-muted);display:block;margin-bottom:6px;">Lunch Break <span style="font-weight:400;opacity:0.7;">(optional - deducted from total)</span></label>
           <div style="display:flex;align-items:center;gap:8px;margin-bottom:20px;flex-wrap:wrap;">
             <input type="text" inputmode="none" id="co_lunch_start" class="tio-input" style="width:120px;" onclick="ojtCpOpen(this,'Lunch Start','#fbbf24')" <?php if (!empty($today_log['lunch_start'])): ?>data-raw="<?= htmlspecialchars($today_log['lunch_start']) ?>" value="<?= htmlspecialchars($today_log['lunch_start']) ?>" <?php endif; ?>>
             <span style="color:var(--text-muted);font-size:0.9rem;">–</span>
@@ -1860,7 +1860,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
           if (coEl) coSetNow();
           // Pre-fill lunch with 12:00–13:00 only if there is no existing clock-in record
           // (i.e. this is a brand-new log). If a record already exists with null lunch,
-          // the user intentionally cleared it — respect that and leave the fields empty.
+          // the user intentionally cleared it - respect that and leave the fields empty.
           var lunchAlreadyRecorded = <?= ($today_log && array_key_exists('lunch_start', $today_log)) ? 'true' : 'false' ?>;
           var fmt = localStorage.getItem('ojt-time-format') || '24h';
           var lsEl = document.getElementById('co_lunch_start');
@@ -1991,7 +1991,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
             </button>
           </div>
         </div>
-        <span style="font-size:0.75rem; color:var(--text-light); margin-top: 8px;"><?= date('M j, Y', strtotime($start_date)) ?> — <?= date('M j, Y', strtotime($end_date)) ?></span>
+        <span style="font-size:0.75rem; color:var(--text-light); margin-top: 8px;"><?= date('M j, Y', strtotime($start_date)) ?> - <?= date('M j, Y', strtotime($end_date)) ?></span>
       </div>
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
         <form method="get" id="filter-form" style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap;">
@@ -2174,7 +2174,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
     <div class="absent-tip" id="absent-tip-body" style="display:none;">
       <div class="absent-tip-row">
         <span class="absent-tip-icon">💡</span>
-        <span>Log <strong>0 hours</strong> on absent or holiday days — future dates left blank are assumed to be working days, making your estimated completion date appear <strong>earlier than it really is</strong>.</span>
+        <span>Log <strong>0 hours</strong> on absent or holiday days - future dates left blank are assumed to be working days, making your estimated completion date appear <strong>earlier than it really is</strong>.</span>
       </div>
       <div class="absent-tip-row">
         <span class="absent-tip-icon">👆</span>
@@ -2295,7 +2295,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
             return '0h';
           }
 
-          var selectedDates = {}; // {date: {id, empty}} — survives month navigation
+          var selectedDates = {}; // {date: {id, empty}} - survives month navigation
 
           function render() {
             // Snapshot checked boxes BEFORE wiping DOM
@@ -2373,11 +2373,11 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
                 var timeIn = log.time_in || '',
                   timeOut = log.time_out || '';
                 if (timeIn && !timeOut && parseFloat(log.hours) <= 0) {
-                  inner += '<span class="cal-tio-badge cal-tio-pending" title="Time In set — Time Out needed">⏰ ' + fmtTime(timeIn) + '</span>';
+                  inner += '<span class="cal-tio-badge cal-tio-pending" title="Time In set - Time Out needed">⏰ ' + fmtTime(timeIn) + '</span>';
                 } else if (timeIn || timeOut) {
                   inner += '<span class="cal-tio-row">' +
-                    '<span class="cal-tio-in">' + (timeIn ? fmtTime(timeIn) : '—') + '</span>' +
-                    '<span class="cal-tio-out">' + (timeOut ? fmtTime(timeOut) : '—') + '</span>' +
+                    '<span class="cal-tio-in">' + (timeIn ? fmtTime(timeIn) : '-') + '</span>' +
+                    '<span class="cal-tio-out">' + (timeOut ? fmtTime(timeOut) : '-') + '</span>' +
                     '</span>';
                 }
                 if (log.remarks) inner += '<span class="cal-remarks-hint" title="' + log.remarks.replace(/"/g, '&quot;') + '">' + ((timeIn || timeOut) ? '…' : log.remarks) + '</span>';
@@ -2529,11 +2529,11 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
                 <?php endif; ?>
                 <?php if ($log): ?>
                   <?php if (!empty($log['time_in']) && empty($log['time_out']) && floatval($log['hours']) <= 0): ?>
-                    <span class="cal-tio-badge cal-tio-pending" title="Time In set — Time Out needed"><?= htmlspecialchars($log['time_in']) ?></span>
+                    <span class="cal-tio-badge cal-tio-pending" title="Time In set - Time Out needed"><?= htmlspecialchars($log['time_in']) ?></span>
                   <?php elseif (!empty($log['time_in']) || !empty($log['time_out'])): ?>
                     <span class="cal-tio-row">
-                      <span class="cal-tio-in" data-raw="<?= htmlspecialchars($log['time_in'] ?: '') ?>"><?= htmlspecialchars($log['time_in'] ?: '—') ?></span>
-                      <span class="cal-tio-out" data-raw="<?= htmlspecialchars($log['time_out'] ?: '') ?>"><?= htmlspecialchars($log['time_out'] ?: '—') ?></span>
+                      <span class="cal-tio-in" data-raw="<?= htmlspecialchars($log['time_in'] ?: '') ?>"><?= htmlspecialchars($log['time_in'] ?: '-') ?></span>
+                      <span class="cal-tio-out" data-raw="<?= htmlspecialchars($log['time_out'] ?: '') ?>"><?= htmlspecialchars($log['time_out'] ?: '-') ?></span>
                     </span>
                   <?php endif; ?>
                   <?php if ($log['remarks'] && (!empty($log['time_in']) || !empty($log['time_out']))): ?>
@@ -3050,7 +3050,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
         display: none !important;
       }
 
-      /* Hide checkbox on mobile — press & hold handles multi-select entry */
+      /* Hide checkbox on mobile - press & hold handles multi-select entry */
       .cal-cell-actions {
         display: none !important;
       }
@@ -3142,7 +3142,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
     // ── Multi-action selection bar ──
     const deleteSelections = document.getElementById('delete-selections');
     const bulkEditSelections = document.getElementById('bulk-edit-selections');
-    // selBar resolved lazily — the #sel-bar element is rendered later in the DOM
+    // selBar resolved lazily - the #sel-bar element is rendered later in the DOM
     function getSelBar() {
       return document.getElementById('sel-bar');
     }
@@ -3158,7 +3158,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
       let activeType = bar.dataset.selType || ''; // 'logged' | 'empty' | ''
 
       if (loggedChecked.length > 0 && emptyChecked.length > 0) {
-        // Conflict — uncheck whichever isn't the active type
+        // Conflict - uncheck whichever isn't the active type
         if (activeType === 'empty') {
           loggedChecked.forEach(c => {
             c.checked = false;
@@ -3203,7 +3203,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
         if (pagedCountForType === 0) {
           activeType = '';
         }
-        // else: keep existing activeType from bar.dataset.selType — set at top of function
+        // else: keep existing activeType from bar.dataset.selType - set at top of function
       } else if (logged.length > 0) {
         activeType = 'logged';
       } else {
@@ -3226,7 +3226,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
         }
       });
 
-      // Sync delete/bulk-edit forms — include off-screen paged selections too
+      // Sync delete/bulk-edit forms - include off-screen paged selections too
       const allSelectedDates = typeof window.pagedGetSelectedDates === 'function' ?
         window.pagedGetSelectedDates() : {};
       deleteSelections.innerHTML = '';
@@ -3281,7 +3281,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
         if (cb) cell.classList.toggle('selected', cb.checked);
       });
 
-      // Use the paged map as single source of truth — it's kept in sync above
+      // Use the paged map as single source of truth - it's kept in sync above
       const pagedTotal = typeof window.pagedGetSelectedCount === 'function' ?
         window.pagedGetSelectedCount() : count;
       const displayCount = pagedTotal;
@@ -3441,7 +3441,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
       document.getElementById('bem-submit').disabled = !applyHours && !applyRemarks;
     }
 
-    // Bulk-edit TIO calculator — called after clock picker confirms
+    // Bulk-edit TIO calculator - called after clock picker confirms
     window.bemTioCalc = function() {
       var inVal = document.getElementById('bem-tio-in')?.value;
       var outVal = document.getElementById('bem-tio-out')?.value;
@@ -3523,7 +3523,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
       form.submit();
     }
 
-    // ── 12h format helper — defined below as 2-arg version (fmtTime) ──
+    // ── 12h format helper - defined below as 2-arg version (fmtTime) ──
     // Apply 12h formatting to all cal-tio-badge elements after page loads
     document.addEventListener('DOMContentLoaded', function() {
       document.querySelectorAll('.cal-tio-badge').forEach(function(badge) {
@@ -3538,7 +3538,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
       // Format PHP-rendered cal-tio-in / cal-tio-out spans using their data-raw value
       document.querySelectorAll('.cal-tio-in[data-raw], .cal-tio-out[data-raw]').forEach(function(el) {
         var raw = el.dataset.raw;
-        el.textContent = raw ? fmtTime(raw) : '—';
+        el.textContent = raw ? fmtTime(raw) : '-';
       });
     });
 
@@ -3561,7 +3561,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
       window.location.href = window.location.pathname + '?' + params.toString();
     }
 
-    // Restore scroll position — hash anchor takes priority over saved scroll
+    // Restore scroll position - hash anchor takes priority over saved scroll
     document.addEventListener('DOMContentLoaded', function() {
       var params = new URLSearchParams(window.location.search);
       var scrollParam = parseInt(params.get('scroll'));
@@ -3570,7 +3570,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
       var hash = window.location.hash;
 
       if (hash) {
-        // Hash present — let the hash scroll handler below deal with it.
+        // Hash present - let the hash scroll handler below deal with it.
         // Still clean up the ?scroll param from the URL if present.
         if (scrollParam > 0) {
           params.delete('scroll');
@@ -3616,7 +3616,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
       });
     })();
 
-    // Prevent text selection on touch in modal (via CSS only — no preventDefault so scroll works)
+    // Prevent text selection on touch in modal (via CSS only - no preventDefault so scroll works)
   </script>
 
 
@@ -4031,7 +4031,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
       display: flex;
     }
 
-    /* Locked cells (opposite type) — dimmed and not interactive */
+    /* Locked cells (opposite type) - dimmed and not interactive */
     .cal-cell.sel-locked {
       opacity: 0.35;
       pointer-events: none;
@@ -4235,7 +4235,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
   </style>
 
   <script>
-    // ── Long-press detection (mobile only — opens detail modal) ──
+    // ── Long-press detection (mobile only - opens detail modal) ──
     // ── Mobile detection ──
     function isMobile() {
       return ('ontouchstart' in window || navigator.maxTouchPoints > 0);
@@ -4312,13 +4312,13 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
       if (!isMobile()) {
         if (hasLog) {
           if (anySelected) {
-            // Multi-select already active — toggle this cell
+            // Multi-select already active - toggle this cell
             if (cb && !cb.disabled) {
               cb.checked = !cb.checked;
               updateSelectionBar();
             }
           } else {
-            // No selection active — open detail modal
+            // No selection active - open detail modal
             openDayModal(cell);
           }
         } else {
@@ -4341,7 +4341,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
         var isOpposite = activeType === 'logged' ? (cb && cb.dataset.empty === '1') :
           activeType === 'empty' ? (cb && !cb.dataset.empty) :
           false;
-        if (isOpposite) return; // locked — wrong type
+        if (isOpposite) return; // locked - wrong type
         if (cb && !cb.disabled) {
           cb.checked = !cb.checked;
           updateSelectionBar();
@@ -4349,7 +4349,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
         return;
       }
 
-      // No multi-select active — normal single tap behaviour
+      // No multi-select active - normal single tap behaviour
       if (hasLog) {
         openDayModal(cell);
       } else {
@@ -4376,13 +4376,13 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
       var label = dayNames[d.getDay()] + ', ' + monthNames[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear();
 
       document.getElementById('dm-date').textContent = label;
-      document.getElementById('dm-hours').textContent = hasLog ? hours : '—';
+      document.getElementById('dm-hours').textContent = hasLog ? hours : '-';
       // Show time in/out in modal
       var dmTio = document.getElementById('dm-tio');
       if (dmTio) {
         if (hasLog && timeIn && !timeOut) {
           dmTio.style.display = 'block';
-          dmTio.innerHTML = '<span style="color:#d97706;font-weight:600;">Clocked in at ' + fmtTime(timeIn) + ' — Time Out needed</span>';
+          dmTio.innerHTML = '<span style="color:#d97706;font-weight:600;">Clocked in at ' + fmtTime(timeIn) + ' - Time Out needed</span>';
         } else if (hasLog && timeIn && timeOut) {
           dmTio.style.display = 'block';
           dmTio.innerHTML = '<span style="color:var(--text-muted);">🕐 ' + fmtTime(timeIn) + ' → ' + fmtTime(timeOut) + '</span>';
@@ -4549,7 +4549,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
       // Update PHP-rendered cal-tio-in / cal-tio-out spans via data-raw
       document.querySelectorAll('.cal-tio-in[data-raw], .cal-tio-out[data-raw]').forEach(function(el) {
         var raw = el.dataset.raw;
-        el.textContent = raw ? fmtTime(raw, newFormat) : '—';
+        el.textContent = raw ? fmtTime(raw, newFormat) : '-';
       });
     };
 
@@ -4801,7 +4801,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
       line-height: 1;
     }
 
-    /* AM/PM drum — narrower */
+    /* AM/PM drum - narrower */
     .ojt-sp-drum-ampm {
       max-width: 68px;
       flex: 0 0 68px;
@@ -4904,6 +4904,10 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
           <span id="ojt-cp-label-text">Select Time</span>
         </div>
 
+        <div class="ojt-cp-type-row">
+          <input id="ojt-cp-type" type="text" inputmode="numeric" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done" placeholder="Type a time, e.g. 0830" aria-label="Type time">
+        </div>
+
         <!-- Drum wrapper with overlay elements -->
         <div id="ojt-sp-drums-wrap">
           <div id="ojt-sp-sel-bar-top"></div>
@@ -4928,9 +4932,13 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
 
         <div class="ojt-sp-now-row">
           <button class="ojt-sp-now-chip" onclick="ojtCpNow()">Now</button>
+          <button class="ojt-sp-now-chip ojt-sp-min-chip" data-min="0" onclick="ojtCpMin(0)">:00</button>
+          <button class="ojt-sp-now-chip ojt-sp-min-chip" data-min="15" onclick="ojtCpMin(15)">:15</button>
+          <button class="ojt-sp-now-chip ojt-sp-min-chip" data-min="30" onclick="ojtCpMin(30)">:30</button>
+          <button class="ojt-sp-now-chip ojt-sp-min-chip" data-min="45" onclick="ojtCpMin(45)">:45</button>
         </div>
         <div class="ojt-sp-actions">
-          <button class="ojt-sp-btn ojt-sp-btn-clear" onclick="ojtCpClear()">✕</button>
+          <button class="ojt-sp-btn ojt-sp-btn-clear" onclick="ojtCpClear()" title="Clear time" aria-label="Clear time">✕</button>
           <button class="ojt-sp-btn ojt-sp-btn-ok" onclick="ojtCpConfirm()">Done</button>
         </div>
         <div class="ojt-cp-fmt-hint">
@@ -4939,7 +4947,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
               <circle cx="12" cy="12" r="3" />
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
             </svg>
-            Change time format (12h/24h) in Settings
+            Change 12h / 24h format in Settings
           </a>
         </div>
       </div>
@@ -4970,6 +4978,208 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
     }
   </style>
 
+  <style id="ojt-cp-extra">
+    /* ═══ Time picker - polish layer (loads after base styles) ═══ */
+
+    /* One font for the whole picker.
+       --font-body / --font-head are not defined anywhere in the site CSS, so the
+       var(--font-body, sans-serif) fallbacks above rendered as system sans-serif. */
+    #ojt-cp-box,
+    #ojt-cp-box button,
+    #ojt-cp-box input,
+    #ojt-cp-box .ojt-sp-item,
+    #ojt-cp-box .ojt-sp-colon {
+      font-family: 'Outfit', sans-serif;
+    }
+
+    /* Sheet */
+    #ojt-cp-backdrop {
+      background: rgba(10, 12, 18, 0.5);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+    }
+    #ojt-cp-box {
+      border-radius: 28px 28px 0 0;
+      border-width: 1px 0 0;
+      box-shadow: 0 -12px 48px rgba(0, 0, 0, 0.28);
+      max-height: 96vh;
+      max-height: 96dvh;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    @media (min-width: 500px) {
+      #ojt-cp-box {
+        width: min(340px, 92vw);
+        border-radius: 24px;
+        border-width: 1px;
+      }
+    }
+    #ojt-cp-drag-handle { padding: 10px 0 2px; }
+    #ojt-cp-drag-handle span { width: 40px; height: 5px; opacity: 0.6; }
+    #ojt-cp-inner { padding: 0 20px 6px; }
+
+    @media (min-width: 500px) {
+      #ojt-cp-drag-handle { display: none; }
+    }
+    .ojt-sp-vr { background: transparent; }
+
+    /* Header */
+    #ojt-cp-label {
+      margin: 18px 0 12px;
+      font-size: 0.7rem;
+      letter-spacing: 0.12em;
+    }
+    #ojt-cp-label-dot {
+      width: 9px;
+      height: 9px;
+      box-shadow: 0 0 0 3px rgba(128, 128, 128, 0.18);
+    }
+
+    /* Typed entry */
+    .ojt-cp-type-row { margin: 0 0 12px; }
+    #ojt-cp-type {
+      width: 100%;
+      box-sizing: border-box;
+      text-align: center;
+      font-size: 16px; /* >=16px stops iOS zoom-on-focus */
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      font-variant-numeric: tabular-nums;
+      font-family: var(--font-body, sans-serif);
+      color: var(--text, #fff);
+      background: var(--surface2, rgba(128, 128, 128, 0.12));
+      border: 1.5px solid var(--border2, #555);
+      border-radius: 14px;
+      padding: 11px 14px;
+      user-select: text;
+      -webkit-user-select: text;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    #ojt-cp-type::placeholder {
+      font-weight: 500;
+      letter-spacing: 0;
+      color: var(--text-light, #888);
+      opacity: 0.85;
+    }
+    #ojt-cp-type:focus {
+      outline: none;
+      border-color: var(--accent, #6366f1);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #6366f1) 22%, transparent);
+    }
+    #ojt-cp-type.invalid {
+      border-color: #f87171;
+      box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.18);
+    }
+
+    /* Drum well */
+    #ojt-sp-drums-wrap {
+      margin: 0 0 12px;
+      border-radius: 18px;
+      background: var(--surface2, rgba(128, 128, 128, 0.08));
+      border: 1px solid var(--border2, rgba(128, 128, 128, 0.3));
+      overflow: hidden;
+    }
+    #ojt-sp-drums { position: relative; z-index: 2; }
+
+    /* One rounded highlight band behind the selected row (replaces the two hairlines) */
+    #ojt-sp-sel-bar-top {
+      left: 8px;
+      right: 8px;
+      top: calc(50% - 22px);
+      height: 44px;
+      box-sizing: border-box;
+      border-radius: 12px;
+      background: var(--accent-lt, rgba(99, 102, 241, 0.14));
+      border: 1.5px solid color-mix(in srgb, var(--accent, #6366f1) 40%, transparent);
+      z-index: 1;
+    }
+    #ojt-sp-sel-bar-bot { display: none; }
+
+    /* Fades must match the well, not the sheet */
+    #ojt-sp-fade-top {
+      background: linear-gradient(to bottom,
+        var(--surface2, var(--surface)) 0%,
+        var(--surface2, var(--surface)) 25%,
+        transparent 100%);
+    }
+    #ojt-sp-fade-bot {
+      background: linear-gradient(to top,
+        var(--surface2, var(--surface)) 0%,
+        var(--surface2, var(--surface)) 25%,
+        transparent 100%);
+    }
+
+    /* Chip row: Now (emphasised) + minute shortcuts */
+    .ojt-sp-now-row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: nowrap;
+      margin: 0 0 12px;
+    }
+    .ojt-sp-now-chip {
+      flex: 1 1 0;
+      min-width: 0;
+      min-height: 40px;
+      padding: 0;
+      border-radius: 12px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .ojt-sp-now-chip:first-child {
+      flex: 1.35 1 0;
+      background: var(--accent-lt, rgba(99, 102, 241, 0.14));
+      border-color: transparent;
+      color: var(--accent-dk, var(--accent));
+      font-weight: 700;
+    }
+    .ojt-sp-now-chip:active { transform: scale(0.96); }
+    .ojt-sp-now-chip.active {
+      background: var(--accent, #6366f1);
+      border-color: var(--accent, #6366f1);
+      color: var(--on-accent, #fff);
+    }
+
+    /* Actions */
+    .ojt-sp-actions {
+      display: grid;
+      grid-template-columns: 52px 1fr;
+      gap: 8px;
+      margin-top: 0;
+    }
+    .ojt-sp-btn {
+      min-height: 50px;
+      border-radius: 14px;
+      font-size: 0.92rem;
+    }
+    .ojt-sp-btn-clear {
+      padding: 0;
+      font-size: 1rem;
+      background: var(--surface2, transparent);
+      border: 1.5px solid var(--border2, #555);
+    }
+    .ojt-sp-btn-ok {
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      box-shadow: 0 6px 16px color-mix(in srgb, var(--accent, #6366f1) 35%, transparent);
+    }
+    .ojt-sp-btn:active { transform: scale(0.98); }
+
+    /* Footer hint */
+    .ojt-cp-fmt-hint { margin-top: 12px; }
+
+    /* Accessibility */
+    .ojt-sp-btn:focus-visible,
+    .ojt-sp-now-chip:focus-visible,
+    .ojt-cp-fmt-hint a:focus-visible {
+      outline: 2px solid var(--accent, #6366f1);
+      outline-offset: 2px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #ojt-cp-box, .ojt-sp-drum-inner.snapping { transition: none !important; }
+    }
+  </style>
+
   <script>
     (function() {
       'use strict';
@@ -4984,6 +5194,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
         cpUse12h = false;
       var targetInput = null,
         onConfirmCb = null;
+      var typeEl = document.getElementById('ojt-cp-type');
 
       /* ─── Pad helper ─────────────────────── */
       function p2(n) {
@@ -5062,6 +5273,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
           s.prevT = performance.now();
           s.vel = 0;
           innerEl.classList.remove('snapping');
+          if (typeEl && document.activeElement === typeEl) typeEl.blur();
         });
         drumEl.addEventListener('pointermove', function(e) {
           if (!s.dragging) return;
@@ -5082,6 +5294,12 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
         drumEl.addEventListener('pointerup', function(e) {
           if (!s.dragging) return;
           s.dragging = false;
+          // tap (not drag) on an item: jump straight to it
+          if (Math.abs(e.clientY - s.startClientY) < 6) {
+            var rel = e.clientY - drumEl.getBoundingClientRect().top;
+            snapTo(s, Math.round(-s.curY / ITEM_H) + Math.floor(rel / ITEM_H) - PAD);
+            return;
+          }
           // momentum flick
           var flick = s.vel * 60;
           snapTo(s, Math.round(-(s.curY + flick) / ITEM_H));
@@ -5127,6 +5345,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
         if (key === 'ap') {
           cpIsPm = s.idx === 1;
         }
+        refreshTyped(true);
       }
 
       /* ─── Sync drums → state vars ─────────── */
@@ -5159,6 +5378,99 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
         syncDrumsToState(false);
       }
 
+      /* ─── Typed entry + helpers ───────────── */
+      function fmtTyped() {
+        if (cpUse12h) return (cpHour % 12 || 12) + ':' + p2(cpMin) + ' ' + (cpIsPm ? 'PM' : 'AM');
+        return p2(cpHour) + ':' + p2(cpMin);
+      }
+
+      function refreshTyped(force) {
+        if (typeEl && (force || document.activeElement !== typeEl)) {
+          typeEl.value = fmtTyped();
+          typeEl.classList.remove('invalid');
+        }
+        document.querySelectorAll('.ojt-sp-min-chip').forEach(function(c) {
+          c.classList.toggle('active', parseInt(c.dataset.min, 10) === cpMin);
+        });
+      }
+
+      function applyH24(h24, mi, animate) {
+        cpMin = mi;
+        cpIsPm = h24 >= 12;
+        cpHour = cpUse12h ? (h24 % 12 || 12) : h24;
+        syncDrumsToState(animate);
+      }
+
+      // Accepts: 830, 0830, 8:30, 8.30, 17, 8:30pm, 830 p, 8pm ...
+      // Returns {h24, m, complete} or null. "complete" = enough digits to act on live.
+      function parseTyped(str) {
+        str = String(str || '').trim().toLowerCase();
+        if (!str) return null;
+        var ap = null,
+          am = str.match(/(a|p)\.?\s*m?\.?\s*$/);
+        if (am) {
+          ap = am[1];
+          str = str.slice(0, am.index).trim();
+        }
+        var h, mi, complete, c = str.match(/^(\d{1,2})\s*[:.h]\s*(\d{1,2})$/);
+        if (c) {
+          h = +c[1];
+          mi = +c[2];
+          complete = c[2].length === 2;
+        } else if (/^\d{1,4}$/.test(str)) {
+          if (str.length <= 2) {
+            h = +str;
+            mi = 0;
+            complete = !!ap;
+          } else if (str.length === 3) {
+            h = +str[0];
+            mi = +str.slice(1);
+            complete = true;
+          } else {
+            h = +str.slice(0, 2);
+            mi = +str.slice(2);
+            complete = true;
+          }
+        } else return null;
+        if (mi > 59) return null;
+        var h24;
+        if (ap) {
+          if (h < 1 || h > 12) return null;
+          h24 = (h % 12) + (ap === 'p' ? 12 : 0);
+        } else if (cpUse12h && h >= 1 && h <= 12) {
+          h24 = (h % 12) + (cpIsPm ? 12 : 0); // keep current AM/PM
+        } else {
+          if (h > 23) return null;
+          h24 = h;
+        }
+        return {
+          h24: h24,
+          m: mi,
+          complete: complete
+        };
+      }
+
+      function applyLenient() {
+        if (!typeEl) return;
+        var r = parseTyped(typeEl.value);
+        if (r) applyH24(r.h24, r.m, true);
+        refreshTyped(true);
+      }
+
+      window.ojtCpMin = function(m) {
+        cpMin = m;
+        syncDrumsToState(true);
+        refreshTyped(true);
+      };
+
+      function liftForKeyboard() {
+        var popup = document.getElementById('ojt-cp-popup');
+        var vv = window.visualViewport;
+        if (!vv || !popup.classList.contains('open')) return;
+        var kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+        popup.style.paddingBottom = kb > 80 ? kb + 'px' : '';
+      }
+
       /* ─── Public API ──────────────────────── */
       window.ojtCpSetFormat = function(fmt) {
         cpUse12h = fmt === '12h';
@@ -5171,6 +5483,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
         cpHour = cpUse12h ? (now.getHours() % 12 || 12) : now.getHours();
         cpMin = now.getMinutes();
         syncDrumsToState(true);
+        refreshTyped(true);
       };
 
       window.ojtCpClear = function() {
@@ -5183,6 +5496,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
       };
 
       window.ojtCpConfirm = function() {
+        if (typeEl && document.activeElement === typeEl) applyLenient();
         if (!targetInput) {
           close_();
           return;
@@ -5205,6 +5519,8 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
       function close_() {
         var popup = document.getElementById('ojt-cp-popup');
         popup.classList.remove('open');
+        popup.style.paddingBottom = '';
+        if (typeEl) typeEl.blur();
         targetInput = null;
         onConfirmCb = null;
         popup.addEventListener('transitionend', function handler() {
@@ -5238,12 +5554,19 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
 
         if (prevMode !== cpUse12h) buildAll();
         else syncDrumsToState(false);
+        refreshTyped(true);
 
         var popup = document.getElementById('ojt-cp-popup');
         popup.style.display = 'flex';
         requestAnimationFrame(function() {
           requestAnimationFrame(function() {
             popup.classList.add('open');
+            // desktop: start typing immediately; mobile: keep the keyboard closed until the field is tapped
+            if (typeEl && window.matchMedia('(pointer: fine)').matches) {
+              typeEl.focus({
+                preventScroll: true
+              });
+            }
           });
         });
       };
@@ -5288,13 +5611,40 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
           window.ojtCpConfirm();
           return;
         }
-        var d = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
-        if (!d) return;
-        e.preventDefault();
+        // Up/Down = hour +/-1 (works inside the typed field too)
+        // Left/Right = minute +/-1 (Shift = 5); left alone inside the typed field so the caret still moves
         var hd = DS['h'],
           md = DS['m'];
-        if (hd) snapTo(hd, hd.idx + d);
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          if (hd) snapTo(hd, hd.idx + (e.key === 'ArrowUp' ? 1 : -1));
+        } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target !== typeEl) {
+          e.preventDefault();
+          if (md) snapTo(md, md.idx + (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 5 : 1));
+        }
       });
+
+      /* ─── Typed field wiring ─────────────── */
+      if (typeEl) {
+        typeEl.addEventListener('input', function() {
+          var r = parseTyped(typeEl.value);
+          typeEl.classList.toggle('invalid', !r && typeEl.value.trim() !== '');
+          if (r && r.complete) applyH24(r.h24, r.m, true);
+          document.querySelectorAll('.ojt-sp-min-chip').forEach(function(c) {
+            c.classList.toggle('active', r && r.complete && parseInt(c.dataset.min, 10) === r.m);
+          });
+        });
+        typeEl.addEventListener('focus', function() {
+          setTimeout(function() {
+            typeEl.select();
+          }, 0);
+        });
+        typeEl.addEventListener('blur', applyLenient);
+      }
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', liftForKeyboard);
+        window.visualViewport.addEventListener('scroll', liftForKeyboard);
+      }
 
       /* ─── Init ───────────────────────────── */
       (function() {
@@ -5361,7 +5711,7 @@ if (!empty($_POST['delete_ids']) && isset($_POST['delete_submit'])) {
   /* cal-mobile-top: flex row only on mobile, invisible wrapper on desktop */
   .cal-mobile-top {
     display: contents;
-    /* desktop: acts as if the div isn't there — children flow normally */
+    /* desktop: acts as if the div isn't there - children flow normally */
   }
 
   @media (max-width: 520px) {

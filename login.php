@@ -52,7 +52,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>OJT Calcu — Login</title>
+  <title>OJT Calcu - Login</title>
   <link rel="stylesheet" href="styles1.css?v=1.2">
   <link rel="stylesheet" href="loading.css?v=1.2">
   <link rel="icon" type="image/png" href="apple-touch-icon-1.png">

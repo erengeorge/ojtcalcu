@@ -101,7 +101,7 @@ $full_name  = htmlspecialchars($user['full_name'] ?? 'Trainee');
             </div>
             <div class="r-nav-right">
               <div class="r-icon-group">
-                <div class="r-icon-btn r-hl" title="Tour — you are here"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <div class="r-icon-btn r-hl" title="Tour - you are here"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <circle cx="12" cy="12" r="10" />
                     <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
                     <line x1="12" y1="17" x2="12.01" y2="17" />
@@ -145,7 +145,7 @@ $full_name  = htmlspecialchars($user['full_name'] ?? 'Trainee');
         <div class="ojt-ui-icon">📊</div>
         <h2 class="ojt-ui-title">Your three key numbers</h2>
         <p class="ojt-ui-body" style="margin-bottom:16px;">
-          Right below the nav — your current standing at a glance. These update instantly every time you save a log.
+          Right below the nav - your current standing at a glance. These update instantly every time you save a log.
         </p>
         <div class="ojt-ui-preview">
           <div class="ojt-ui-preview-label">Stats row</div>
@@ -198,7 +198,7 @@ $full_name  = htmlspecialchars($user['full_name'] ?? 'Trainee');
           Your full history as a calendar. Switch between <strong>Scroll</strong>, <strong>Paged</strong>, and <strong>Heatmap</strong> views. <strong>Tap any day</strong> to view, edit, or add hours.
         </p>
         <div class="ojt-ui-preview">
-          <div class="ojt-ui-preview-label">Time logs — January 2026</div>
+          <div class="ojt-ui-preview-label">Time logs - January 2026</div>
           <div class="r-cal-wrap">
             <div class="r-cal-header">
               <span>January 2026</span>
@@ -254,7 +254,7 @@ $full_name  = htmlspecialchars($user['full_name'] ?? 'Trainee');
         <div class="ojt-ui-icon">🎨</div>
         <h2 class="ojt-ui-title">Reading the colors</h2>
         <p class="ojt-ui-body" style="margin-bottom:16px;">
-          Every cell is color-coded at a glance. Log <strong>0 hours</strong> on absent days — blank future dates make your estimate appear earlier than it really is!
+          Every cell is color-coded at a glance. Log <strong>0 hours</strong> on absent days - blank future dates make your estimate appear earlier than it really is!
         </p>
         <div class="ojt-ui-preview">
           <div class="ojt-ui-preview-label">Cell colors</div>
@@ -269,18 +269,18 @@ $full_name  = htmlspecialchars($user['full_name'] ?? 'Trainee');
             </div>
             <div class="r-legend-row">
               <div class="r-legend-cell r-partial"><span class="r-cal-num">18</span><span class="r-cal-hrs">4h</span></div>
-              <div class="r-legend-desc"><strong>Light green</strong><span>Partial day — less than 6h</span></div>
+              <div class="r-legend-desc"><strong>Light green</strong><span>Partial day - less than 6h</span></div>
             </div>
             <div class="r-legend-row">
               <div class="r-legend-cell r-full"><span class="r-cal-num">10</span><span class="r-cal-hrs">8h</span></div>
-              <div class="r-legend-desc"><strong>Green</strong><span>Full day — 6h or more</span></div>
+              <div class="r-legend-desc"><strong>Green</strong><span>Full day - 6h or more</span></div>
             </div>
           </div>
         </div>
       </div>
 
       <!-- ─────────────────────────────────────────────────
-           SLIDE 6 · Log Hours — Single Entry
+           SLIDE 6 · Log Hours - Single Entry
            ───────────────────────────────────────────────── -->
       <div class="wn-slide">
         <div class="wn-eyebrow"><span class="ojt-ui-step-num">6</span><span class="ojt-ui-step-label">Step 6 of 8</span></div>
@@ -290,7 +290,7 @@ $full_name  = htmlspecialchars($user['full_name'] ?? 'Trainee');
           Tap <strong>+ Log Hours</strong> in the nav to open the log form. Pick a date, enter hours &amp; minutes, and optionally add Time In/Out and remarks.
         </p>
         <div class="ojt-ui-preview">
-          <div class="ojt-ui-preview-label">Log Hours — Single Entry</div>
+          <div class="ojt-ui-preview-label">Log Hours - Single Entry</div>
           <div class="r-section-label">Single Entry</div>
           <div class="r-section-title">Log One Day</div>
           <div class="r-form-row">
@@ -369,7 +369,7 @@ $full_name  = htmlspecialchars($user['full_name'] ?? 'Trainee');
           Missed a few days? Use <strong>Fill Past Days</strong> to log a date range at once. Weekends and already-logged days are skipped automatically.
         </p>
         <div class="ojt-ui-preview">
-          <div class="ojt-ui-preview-label">Bulk Entry — Fill Past Days</div>
+          <div class="ojt-ui-preview-label">Bulk Entry - Fill Past Days</div>
           <div class="r-bulk-header"><span><span class="r-section-label" style="margin:0;font-size:0.58rem;">Bulk Entry</span><span class="r-bulk-title">Fill Past Days</span></span><span class="r-tio-chevron">▾</span></div>
           <div class="r-bulk-body">
             <div class="r-form-row r-form-row-3">
@@ -407,9 +407,9 @@ $full_name  = htmlspecialchars($user['full_name'] ?? 'Trainee');
           </div>
         </div>
         <div class="r-tips-list">
-          <div class="r-tips-item"><span class="r-tips-icon">💡</span><span><strong>Clock in now</strong> — set Time In, leave Time Out blank, then fill it in at end of day.</span></div>
-          <div class="r-tips-item"><span class="r-tips-icon">📅</span><span><strong>Pre-log absences</strong> — mark 0-hour days so your estimate stays accurate.</span></div>
-          <div class="r-tips-item"><span class="r-tips-icon">✏️</span><span><strong>Edit any log</strong> — tap a calendar day to update hours or remarks inline.</span></div>
+          <div class="r-tips-item"><span class="r-tips-icon">💡</span><span><strong>Clock in now</strong> - set Time In, leave Time Out blank, then fill it in at end of day.</span></div>
+          <div class="r-tips-item"><span class="r-tips-icon">📅</span><span><strong>Pre-log absences</strong> - mark 0-hour days so your estimate stays accurate.</span></div>
+          <div class="r-tips-item"><span class="r-tips-icon">✏️</span><span><strong>Edit any log</strong> - tap a calendar day to update hours or remarks inline.</span></div>
         </div>
       </div>
 
@@ -421,7 +421,7 @@ $full_name  = htmlspecialchars($user['full_name'] ?? 'Trainee');
         <div class="ojt-ui-icon">🎓</div>
         <h2 class="ojt-ui-title">You're all set, <?= $first_name ?>!</h2>
         <p class="ojt-ui-body" style="margin-bottom:20px;">
-          You have <strong><?= $req_hrs ?> hours</strong> to complete — start logging and watch that bar climb! 💪<br><br>
+          You have <strong><?= $req_hrs ?> hours</strong> to complete - start logging and watch that bar climb! 💪<br><br>
           Relaunch this tour any time from the <strong>Tour icon</strong> in the top nav.
         </p>
         <div class="ojt-ui-feature-card">
@@ -462,7 +462,7 @@ $full_name  = htmlspecialchars($user['full_name'] ?? 'Trainee');
     </div>
   </div>
 
-  <button class="ojt-ui-skip" onclick="closeTutorial()">Skip — close tour</button>
+  <button class="ojt-ui-skip" onclick="closeTutorial()">Skip - close tour</button>
 
 </div><!-- /tut-modal -->
 
@@ -1453,7 +1453,7 @@ $full_name  = htmlspecialchars($user['full_name'] ?? 'Trainee');
       passive: true
     });
 
-    /* Keyboard arrows — only when open */
+    /* Keyboard arrows - only when open */
     document.addEventListener('keydown', function(e) {
       if (!modal.classList.contains('tut-open')) return;
       if (e.key === 'ArrowRight') tutNext();

@@ -112,74 +112,35 @@ function flashGet()
     return null;
 }
 
-// ── Feedback table ──
-function _ensureFeedbackTable($pdo)
-{
-    $pdo->exec("CREATE TABLE IF NOT EXISTS feedback (
-        id           INT UNSIGNED  NOT NULL AUTO_INCREMENT,
-        user_id      INT           NOT NULL,
-        username     VARCHAR(100)  NOT NULL DEFAULT '',
-        full_name    VARCHAR(150)  NOT NULL DEFAULT '',
-        type         ENUM('feedback','bug') NOT NULL DEFAULT 'feedback',
-        message      TEXT          NOT NULL,
-        submitted_at DATETIME      NOT NULL,
-        PRIMARY KEY (id),
-        INDEX idx_user (user_id),
-        INDEX idx_date (submitted_at)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-}
-
 // ── Visit tracking ──
-function _ensureVisitsTable($pdo)
-{
-    $pdo->exec("CREATE TABLE IF NOT EXISTS page_visits (
-        id         INT UNSIGNED    NOT NULL AUTO_INCREMENT,
-        user_id    INT             NULL,
-        full_name  VARCHAR(150)    NOT NULL DEFAULT '',
-        username   VARCHAR(100)    NOT NULL DEFAULT '',
-        visited_at DATETIME        NOT NULL,
-        PRIMARY KEY (id),
-        INDEX idx_date (visited_at),
-        INDEX idx_user (user_id)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-
-    // Drop page column if it exists from a previous version
-    try {
-        $pdo->exec("ALTER TABLE page_visits DROP COLUMN page");
-    } catch (Exception $e) {
-    }
-}
-
+// Tables/columns already exist (see schema dump) — no CREATE/ALTER at runtime.
+// Requires: ALTER TABLE page_visits ADD KEY idx_user_date (user_id, visited_at);
 function logVisit($pdo)
 {
     if ($_SERVER['REQUEST_METHOD'] !== 'GET') return;
-    _ensureVisitsTable($pdo);
-
     $user_id = $_SESSION['user_id'] ?? null;
-    $now     = date('Y-m-d H:i:s');
-    $today   = date('Y-m-d');
+    if (!$user_id) return;                                   // don't log guests; bots inflate this
+    $today = date('Y-m-d');
+    if (($_SESSION['visit_logged'] ?? '') === $today) return; // zero queries on most loads
 
-    if ($user_id) {
-        // Check if already logged today
-        $check = $pdo->prepare("SELECT id FROM page_visits WHERE user_id = ? AND DATE(visited_at) = ?");
-        $check->execute([$user_id, $today]);
-        if ($check->fetch()) return; // already has a row today, stop
-
-        $u = getCurrentUser($pdo);
-        $pdo->prepare("INSERT INTO page_visits (user_id, full_name, username, visited_at) VALUES (?, ?, ?, ?)")
+    $check = $pdo->prepare("SELECT 1 FROM page_visits WHERE user_id = ? AND visited_at >= ? AND visited_at < ? LIMIT 1");
+    $check->execute([$user_id, "$today 00:00:00", date('Y-m-d', strtotime('+1 day')) . " 00:00:00"]);
+    if (!$check->fetch()) {
+        $u   = getCurrentUser($pdo);
+        $now = date('Y-m-d H:i:s');
+        $pdo->prepare("INSERT INTO page_visits (user_id, full_name, username, visited_at) VALUES (?,?,?,?)")
             ->execute([$user_id, $u['full_name'] ?? '', $u['username'] ?? '', $now]);
-
-        $pdo->prepare("UPDATE users SET last_seen_at = ? WHERE id = ?")
-            ->execute([$now, $user_id]);
-    } else {
-        // Guest: check if already logged today
-        $check = $pdo->prepare("SELECT id FROM page_visits WHERE user_id IS NULL AND DATE(visited_at) = ?");
-        $check->execute([$today]);
-        if ($check->fetch()) return; // already has a guest row today, stop
-
-        $pdo->prepare("INSERT INTO page_visits (user_id, full_name, username, visited_at) VALUES (NULL, 'Guest', 'guest', ?)")
-            ->execute([$now]);
+        $pdo->prepare("UPDATE users SET last_seen_at = ? WHERE id = ?")->execute([$now, $user_id]);
     }
+    $_SESSION['visit_logged'] = $today;
+}
+
+// ── Date validation (real calendar date, within -5y .. +1y) ──
+function validLogDate($d)
+{
+    $dt = DateTime::createFromFormat('Y-m-d', (string)$d);
+    if (!$dt || $dt->format('Y-m-d') !== $d) return false;   // rejects 2026-99-99
+    return $dt >= new DateTime('-5 years') && $dt <= new DateTime('+1 year');
 }
 
 // Auto-log every page load
@@ -189,18 +150,6 @@ logVisit($pdo);
 define('LOGIN_MAX_ATTEMPTS',    5);
 define('LOGIN_LOCKOUT_SECONDS', 300); // 5 minutes
 
-// Auto-create the rate-limit table if it doesn't exist yet.
-function _ensureRateLimitTable($pdo)
-{
-    $pdo->exec("CREATE TABLE IF NOT EXISTS login_rate_limit (
-        ip         VARCHAR(45)  NOT NULL,
-        attempts   INT          NOT NULL DEFAULT 0,
-        lock_until INT          NOT NULL DEFAULT 0,
-        updated_at INT          NOT NULL DEFAULT 0,
-        PRIMARY KEY (ip)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-}
-
 function _clientIp()
 {
     return $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
@@ -209,7 +158,6 @@ function _clientIp()
 function loginCheckLocked()
 {
     global $pdo;
-    _ensureRateLimitTable($pdo);
     $ip   = _clientIp();
     $stmt = $pdo->prepare("SELECT attempts, lock_until FROM login_rate_limit WHERE ip = ?");
     $stmt->execute([$ip]);
@@ -229,7 +177,6 @@ function loginCheckLocked()
 function loginRecordFailure()
 {
     global $pdo;
-    _ensureRateLimitTable($pdo);
     $ip  = _clientIp();
     $now = time();
     $pdo->prepare("INSERT INTO login_rate_limit (ip, attempts, lock_until, updated_at)
@@ -251,6 +198,5 @@ function loginRecordFailure()
 function loginResetAttempts()
 {
     global $pdo;
-    _ensureRateLimitTable($pdo);
     $pdo->prepare("DELETE FROM login_rate_limit WHERE ip = ?")->execute([_clientIp()]);
 }

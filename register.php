@@ -44,7 +44,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>OJT Calcu — Register</title>
+  <title>OJT Calcu - Register</title>
   <link rel="stylesheet" href="styles1.css?v=1.2">
   <link rel="stylesheet" href="loading.css?v=1.2">
   <link rel="icon" type="image/png" href="apple-touch-icon-1.png">
@@ -169,7 +169,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
               step="0.5" min="50" value="300" required>
             <span class="auth-hours-unit">hrs</span>
           </div>
-          <div class="auth-field-hint">Minimum 50 hours — check your school's requirement</div>
+          <div class="auth-field-hint">Minimum 50 hours - check your school's requirement</div>
         </div>
 
         <button type="submit" class="auth-submit-btn">

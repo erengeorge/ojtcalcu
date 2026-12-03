@@ -5,12 +5,6 @@ requireLogin();
 $user = getCurrentUser($pdo);
 $ret_scroll = intval($_GET['ret'] ?? 0);
 
-// Auto-migrate: add time_format column if missing
-try {
-  $pdo->exec("ALTER TABLE users ADD COLUMN time_format VARCHAR(4) NOT NULL DEFAULT '24h'");
-} catch (PDOException $e) {
-}
-
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   verifyCsrf();
 
@@ -86,7 +80,7 @@ $user = getCurrentUser($pdo);
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>OJT Calcu — Settings</title>
+  <title>OJT Calcu - Settings</title>
   <link rel="stylesheet" href="styles1.css?v=1.2">
   <link rel="stylesheet" href="loading.css?v=1.2">
   <link rel="icon" type="image/png" href="apple-touch-icon-1.png">

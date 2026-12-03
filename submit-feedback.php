@@ -23,7 +23,6 @@ if (strlen($message) > 2000) {
     exit;
 }
 
-_ensureFeedbackTable($pdo);
 
 $pdo->prepare("INSERT INTO feedback (user_id, username, full_name, type, message, submitted_at)
                VALUES (?, ?, ?, ?, ?, ?)")
@@ -37,7 +36,7 @@ $pdo->prepare("INSERT INTO feedback (user_id, username, full_name, type, message
     ]);
 
 flashSet('success', $type === 'bug'
-    ? 'Report submitted — thanks for the heads-up!'
-    : 'Feedback received — appreciate it!');
+    ? 'Report submitted - thanks for the heads-up!'
+    : 'Feedback received - appreciate it!');
 header('Location: feedback.php');
 exit;

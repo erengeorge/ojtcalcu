@@ -87,7 +87,7 @@ function doCsv() {
     echo "\xEF\xBB\xBF"; // UTF-8 BOM
     $out = fopen('php://output', 'w');
 
-    fputcsv($out, ['OJT Calcu — Time Log Export']);
+    fputcsv($out, ['OJT Calcu - Time Log Export']);
     fputcsv($out, []);
     fputcsv($out, ['Name',       $user['full_name'] ?? '']);
     fputcsv($out, ['Username',   '@' . ($user['username'] ?? '')]);
@@ -122,7 +122,7 @@ function doCsv() {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// EXCEL  —  SpreadsheetML via ZipArchive, no Composer
+// EXCEL  -  SpreadsheetML via ZipArchive, no Composer
 // Styles: 0=normal  1=header(green+white)  2=bold  3=green-lt  4=muted/stripe
 // ────────────────────────────────────────────────────────────────────────────
 function xlsxLetter($n) {
@@ -149,7 +149,7 @@ function doExcel() {
     $ri = 1; $rowsXml = '';
 
     // Title
-    $rowsXml .= '<row r="' . $ri . '">' . sc(1,$ri,'OJT Calcu — Time Log Export',1) . '</row>'; $ri++;
+    $rowsXml .= '<row r="' . $ri . '">' . sc(1,$ri,'OJT Calcu - Time Log Export',1) . '</row>'; $ri++;
     $rowsXml .= '<row r="' . $ri++ . '"></row>';
 
     // Summary
@@ -195,7 +195,7 @@ function doExcel() {
 
     // Footer
     $rowsXml .= '<row r="' . $ri++ . '"></row>';
-    $rowsXml .= '<row r="' . $ri . '">' . sc(1,$ri,'Exported from OJT Calcu — '.date('Y-m-d H:i'),4) . '</row>';
+    $rowsXml .= '<row r="' . $ri . '">' . sc(1,$ri,'Exported from OJT Calcu - '.date('Y-m-d H:i'),4) . '</row>';
 
     // ── XML ──
     $CT = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -295,7 +295,7 @@ function doExcel() {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// PDF  —  Styled HTML matching OJT Calcu design system; browser prints to PDF
+// PDF  -  Styled HTML matching OJT Calcu design system; browser prints to PDF
 // ────────────────────────────────────────────────────────────────────────────
 function doPdf() {
     global $logs, $user, $start_date, $end_date, $range_total, $required, $total_all;
@@ -330,10 +330,10 @@ function doPdf() {
         $tbody .= '<tr style="background:' . $rowBg . ';">'
             . '<td>' . he($log['log_date']) . '</td>'
             . '<td style="text-align:center;white-space:nowrap;">' . fmtHrs($h) . '</td>'
-            . '<td style="text-align:center;white-space:nowrap;">' . (he($log['time_in'])     ?: '—') . '</td>'
-            . '<td style="text-align:center;white-space:nowrap;">' . (he($log['time_out'])    ?: '—') . '</td>'
-            . '<td style="text-align:center;white-space:nowrap;">' . (he($log['lunch_start']) ?: '—') . '</td>'
-            . '<td style="text-align:center;white-space:nowrap;">' . (he($log['lunch_end'])   ?: '—') . '</td>'
+            . '<td style="text-align:center;white-space:nowrap;">' . (he($log['time_in'])     ?: '-') . '</td>'
+            . '<td style="text-align:center;white-space:nowrap;">' . (he($log['time_out'])    ?: '-') . '</td>'
+            . '<td style="text-align:center;white-space:nowrap;">' . (he($log['lunch_start']) ?: '-') . '</td>'
+            . '<td style="text-align:center;white-space:nowrap;">' . (he($log['lunch_end'])   ?: '-') . '</td>'
             . '<td style="text-align:center;">' . $badge . '</td>'
             . '<td style="color:#78716c;font-size:11px;max-width:140px;">' . he($log['remarks'] ?? '') . '</td>'
             . '</tr>';
@@ -346,7 +346,7 @@ function doPdf() {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width">
-<title>OJT Report — <?= $name ?></title>
+<title>OJT Report - <?= $name ?></title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -518,7 +518,7 @@ tfoot td{padding:10px 12px;font-weight:700;font-size:12px;border-top:2px solid #
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// DOCX  —  Office Open XML via ZipArchive, no Composer
+// DOCX  -  Office Open XML via ZipArchive, no Composer
 // Design: sage-green accent (#4a7c59), Outfit-equivalent via Calibri,
 //         warm off-white alternating rows, green table headers
 // ────────────────────────────────────────────────────────────────────────────
@@ -536,7 +536,7 @@ function doDocx() {
          . '<w:insideH w:val="single" w:sz="4" w:space="0" w:color="C5D9CB"/>'
          . '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="C5D9CB"/>';
 
-    // Cell builder — style: 0=normal  1=white-bold(header)  2=bold  3=muted  4=green-bold(total)
+    // Cell builder - style: 0=normal  1=white-bold(header)  2=bold  3=muted  4=green-bold(total)
     function dCell($text, $style = 0, $align = 'left') {
         $al = $align !== 'left' ? '<w:jc w:val="' . $align . '"/>' : '';
         switch ($style) {
@@ -567,7 +567,7 @@ function doDocx() {
         ['Required',    fmtHrs($required)],
         ['Logged',      fmtHrs($total_all) . ' (' . $progress . '% complete)'],
         ['Remaining',   fmtHrs($remaining)],
-        ['This Period', fmtHrs($range_total) . ' — ' . count($logs) . ' log' . (count($logs) !== 1 ? 's' : '')],
+        ['This Period', fmtHrs($range_total) . ' - ' . count($logs) . ' log' . (count($logs) !== 1 ? 's' : '')],
         ['Exported',    date('F j, Y \a\t H:i')],
     ] as [$label, $val]) {
         $metaRows .= '<w:tr>'
@@ -594,10 +594,10 @@ function doDocx() {
             . '<w:trPr><w:trHeight w:val="320"/><w:shd w:val="clear" w:color="auto" w:fill="' . $fill . '"/></w:trPr>'
             . dCell($log['log_date'])
             . dCell(fmtHrs($h), 0, 'center')
-            . dCell($log['time_in']     ?? '—', 0, 'center')
-            . dCell($log['time_out']    ?? '—', 0, 'center')
-            . dCell($log['lunch_start'] ?? '—', 0, 'center')
-            . dCell($log['lunch_end']   ?? '—', 0, 'center')
+            . dCell($log['time_in']     ?? '-', 0, 'center')
+            . dCell($log['time_out']    ?? '-', 0, 'center')
+            . dCell($log['lunch_start'] ?? '-', 0, 'center')
+            . dCell($log['lunch_end']   ?? '-', 0, 'center')
             . dCell($status,                    0, 'center')
             . dCell($log['remarks']     ?? '')
             . '</w:tr>';
@@ -621,7 +621,7 @@ function doDocx() {
   <w:p>
     <w:pPr><w:spacing w:before="0" w:after="60"/></w:pPr>
     <w:r><w:rPr><w:b/><w:color w:val="A8A29E"/><w:sz w:val="16"/><w:szCs w:val="16"/></w:rPr>
-      <w:t>OJT CALCU — TIME LOG REPORT</w:t>
+      <w:t>OJT CALCU - TIME LOG REPORT</w:t>
     </w:r>
   </w:p>
 

@@ -3,7 +3,6 @@ require 'config.php';
 requireLogin();
 
 $user = getCurrentUser($pdo);
-_ensureFeedbackTable($pdo);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -11,7 +10,7 @@ _ensureFeedbackTable($pdo);
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>OJT Calcu — Feedback</title>
+  <title>OJT Calcu - Feedback</title>
   <link rel="stylesheet" href="styles1.css?v=1.2">
   <link rel="stylesheet" href="loading.css?v=1.2">
   <link rel="icon" type="image/png" href="apple-touch-icon-1.png">

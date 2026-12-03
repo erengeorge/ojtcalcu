@@ -5,56 +5,22 @@
 // can inherit all .ojt-ui-* component styles automatically.
 if ($_SERVER['REQUEST_METHOD'] !== 'GET') return;
 
-// ── Create new_feature tables if missing ──────────────────────────────
-$pdo->exec("
-  CREATE TABLE IF NOT EXISTS new_feature (
-    id          INT AUTO_INCREMENT PRIMARY KEY,
-    feature_key VARCHAR(100) UNIQUE NOT NULL,
-    title       VARCHAR(255) NOT NULL,
-    description TEXT,
-    likes       INT DEFAULT 0,
-    dislikes    INT DEFAULT 0,
-    created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-  )
-");
-$pdo->exec("
-  CREATE TABLE IF NOT EXISTS new_feature_votes (
-    id          INT AUTO_INCREMENT PRIMARY KEY,
-    feature_key VARCHAR(100) NOT NULL,
-    user_id     INT NOT NULL,
-    vote        ENUM('like','dislike') NOT NULL,
-    voted_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE KEY unique_vote (feature_key, user_id)
-  )
-");
-
-// ── Seed features (INSERT IGNORE = safe to run every time) ────────────
-// ↓ Only place to touch when adding a new feature ↓
+// Tables new_feature / new_feature_votes already exist - no CREATE/VIEW on page load.
+// ↓ Only place to touch when adding a new feature (only features with a vote row need an entry) ↓
 $wn_features = [
-  'export_formats'  => ['title' => 'Export to CSV, PDF, XLSX & DOCX',  'description' => 'Download your time logs in four different formats — right from the Export dropdown.'],
-  'export_filename' => ['title' => 'Clean, Readable File Names',        'description' => 'Exported files now use a clean format like "OJT Report - Juan dela Cruz - Jan 1, 2025 to Jan 31, 2025".'],
+  'time_picker' => ['title' => 'Faster Time Picker', 'description' => 'Type a time, use quick minute chips, or tap a number on the drum to jump straight to it.'],
 ];
 
-$seed = $pdo->prepare("INSERT IGNORE INTO new_feature (feature_key, title, description) VALUES (?, ?, ?)");
-foreach ($wn_features as $fk => $meta) {
-  $seed->execute([$fk, $meta['title'], $meta['description']]);
-}
-
-// ── Create readable view (full_name instead of user_id) ───────────────
-try {
-  $pdo->exec("
-    CREATE OR REPLACE VIEW new_feature_votes_readable AS
-    SELECT v.id, v.feature_key, u.full_name, v.vote, v.voted_at
-    FROM new_feature_votes v
-    LEFT JOIN users u ON u.id = v.user_id
-  ");
-} catch (Exception $e) { /* silently skip if DB user lacks CREATE VIEW privilege */ }
-
-// ── Load vote counts + current user's vote for all features ───────────
-function wnFeatureData($pdo, $userId, $featureKey) {
+// Reads counts + this user's vote. A feature row is created lazily the first time it is shown.
+function wnFeatureData($pdo, $userId, $featureKey, $meta) {
   $s = $pdo->prepare("SELECT likes, dislikes FROM new_feature WHERE feature_key = ?");
   $s->execute([$featureKey]);
-  $row = $s->fetch() ?: ['likes' => 0, 'dislikes' => 0];
+  $row = $s->fetch();
+  if (!$row) {
+    $pdo->prepare("INSERT IGNORE INTO new_feature (feature_key, title, description) VALUES (?, ?, ?)")
+        ->execute([$featureKey, $meta['title'], $meta['description']]);
+    $row = ['likes' => 0, 'dislikes' => 0];
+  }
   $v = $pdo->prepare("SELECT vote FROM new_feature_votes WHERE feature_key = ? AND user_id = ?");
   $v->execute([$featureKey, $userId]);
   $row['my_vote'] = $v->fetchColumn() ?: '';
@@ -62,8 +28,8 @@ function wnFeatureData($pdo, $userId, $featureKey) {
 }
 
 $wn_votes = [];
-foreach (array_keys($wn_features) as $fk) {
-  $wn_votes[$fk] = wnFeatureData($pdo, $user['id'], $fk);
+foreach ($wn_features as $fk => $meta) {
+  $wn_votes[$fk] = wnFeatureData($pdo, $user['id'], $fk, $meta);
 }
 $wn_csrf = csrfToken();
 ?>
@@ -75,6 +41,7 @@ $wn_csrf = csrfToken();
     justify-content: center;
     width: 28px;
     height: 28px;
+    padding: 0;
     flex-shrink: 0;
     background: var(--surface2, #f0ede8);
     border: 1px solid var(--border, #e2ddd6);
@@ -307,160 +274,73 @@ $wn_csrf = csrfToken();
   <div class="wn-slides-wrap">
     <div class="wn-slides-track" id="wn-slides-track">
 
-      <!-- ── Slide 0: Intro ── -->
+      <!-- ── Slide 0: Apology letter ── -->
       <div class="wn-slide">
         <div class="wn-eyebrow">
-          <span class="ojt-ui-badge">🆕 What's New</span>
+          <span class="ojt-ui-badge">💌 A note from us</span>
         </div>
-        <div class="ojt-ui-icon">📤</div>
-        <h2 class="ojt-ui-title">Export just got a big upgrade</h2>
-        <p class="ojt-ui-body" style="margin-bottom:18px;">Your time logs can now be downloaded in <strong>4 different formats</strong> — with a clean dropdown picker and beautiful file names. Here's what changed.</p>
-        <div style="display:flex;flex-direction:column;gap:10px;">
-          <div class="ojt-ui-feature-card">
-            <div class="ojt-ui-feature-icon">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
-              </svg>
-            </div>
-            <div>
-              <div class="ojt-ui-feature-label">4 Export Formats</div>
-              <div class="ojt-ui-feature-text">Download as <strong>CSV</strong>, <strong>XLSX</strong>, <strong>PDF</strong>, or <strong>DOCX</strong>.</div>
-            </div>
-          </div>
-          <div class="ojt-ui-feature-card">
-            <div class="ojt-ui-feature-icon">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
-              </svg>
-            </div>
-            <div>
-              <div class="ojt-ui-feature-label">Clean File Names</div>
-              <div class="ojt-ui-feature-text">Files are now named like <strong>OJT Report - Juan dela Cruz - Jan 1, 2025 to Jan 31, 2025</strong>.</div>
-            </div>
-          </div>
+        <div class="ojt-ui-icon">🙏</div>
+        <h2 class="ojt-ui-title" id="wn-modal-title">We're sorry for the downtime</h2>
+        <div class="wn-letter">
+          <p>Hi there,</p>
+          <p>OJT Calcu was unavailable for a while because of a <strong>problem with our database</strong>. We know many of you rely on it to log your hours every day, and we're truly sorry for the inconvenience.</p>
+          <p>The issue is now <strong>fully fixed</strong> and the site is back to normal. We've also made some behind-the-scenes improvements to help keep this from happening again.</p>
+          <p>If anything looks off with your logs, please tell us through the <strong>Feedback</strong> page. Thank you for your patience and for sticking with us. 💚</p>
+          <div class="wn-letter-sign">- OJT Calcu Developer</div>
         </div>
       </div>
 
-      <!-- ── Slide 1: Export Formats ── -->
+      <!-- ── Slide 1: Password reminder ── -->
       <div class="wn-slide">
         <div class="wn-eyebrow">
-          <div style="display:flex;flex-direction:column;gap:4px;">
-            <div style="display:flex;align-items:center;gap:8px;">
-              <span class="ojt-ui-step-num">1</span>
-              <span class="ojt-ui-step-label">Update 1 of 2</span>
-            </div>
-            <span class="ojt-ui-badge" style="align-self:flex-start;">📥 New Feature</span>
-          </div>
+          <span class="ojt-ui-badge wn-badge-warn">⚠️ Important</span>
         </div>
-        <div class="ojt-ui-icon">📊</div>
-        <h2 class="ojt-ui-title">Export to CSV, PDF, XLSX &amp; DOCX</h2>
-        <p class="ojt-ui-body" style="margin-bottom:16px;">Hit the <strong>Export ▾</strong> button on your dashboard to pick your format. Each file includes your full summary, stats, and a styled log table.</p>
+        <div class="ojt-ui-icon">🔑</div>
+        <h2 class="ojt-ui-title">Don't forget your password</h2>
+        <p class="ojt-ui-body" style="margin-bottom:14px;">OJT Calcu doesn't ask for your <strong>email or phone number</strong>. That keeps your account private, but it also means there is <strong>no way to recover or reset a forgotten password</strong> - not even by us.</p>
+        <div class="wn-note">
+          <div class="wn-note-title">Take a moment to save it</div>
+          <ul class="wn-note-list">
+            <li><span class="wn-note-emoji">📝</span><span><strong>Write down</strong> your username and password, or save them in your phone's notes app.</span></li>
+            <li><span class="wn-note-emoji">🔐</span><span>Use a <strong>password manager</strong> if you have one.</span></li>
+            <li><span class="wn-note-emoji">🧠</span><span>Choose something you'll remember. You can change it anytime in <strong>Settings</strong>.</span></li>
+          </ul>
+        </div>
+      </div>
 
-        <!-- Format picker preview -->
-        <div class="ojt-ui-preview" style="margin-bottom:16px;">
-          <div class="ojt-ui-preview-label">Format picker</div>
-          <div style="display:flex;flex-direction:column;gap:4px;">
-            <?php
-            $fmt_items = [
-              ['#16a34a', 'M9 17H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v10a2 2 0 0 1-2 2h-1M9 17a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 17H7m10 0h-2', 'CSV',  'Spreadsheet rows (.csv)'],
-              ['#1d6f42', 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M10 12l4 8M14 12l-4 8',                              'XLSX', 'Excel workbook (.xlsx)'],
-              ['#dc2626', 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 17H8M16 13H8M10 9H8',                          'PDF',  'Print / Save as PDF'],
-              ['#2563eb', 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h8M8 9h2',                             'DOCX', 'Word document (.docx)'],
-            ];
-            foreach ($fmt_items as [$color, $path, $label, $desc]):
-            ?>
-            <div style="display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;background:var(--surface);">
-              <span style="width:30px;height:30px;border-radius:7px;border:1px solid <?= $color ?>30;background:<?= $color ?>18;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="<?= $color ?>" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="<?= $path ?>"/></svg>
-              </span>
-              <span style="display:flex;flex-direction:column;gap:1px;">
-                <strong style="font-size:0.78rem;color:var(--text);"><?= $label ?></strong>
-                <small style="font-size:0.66rem;color:var(--text-muted);"><?= $desc ?></small>
-              </span>
+      <!-- ── Slide 2: Time picker ── -->
+      <div class="wn-slide">
+        <div class="wn-eyebrow">
+          <span class="ojt-ui-badge">⏱️ New Feature</span>
+        </div>
+        <div class="ojt-ui-icon">🕒</div>
+        <h2 class="ojt-ui-title">A faster, easier time picker</h2>
+        <p class="ojt-ui-body" style="margin-bottom:14px;">Setting your time in and time out no longer means endless scrolling. Tap any time field to try it.</p>
+
+        <div class="ojt-ui-preview" style="margin-bottom:6px;">
+          <div class="ojt-ui-preview-label">What's new</div>
+          <div class="wn-mock">
+            <div class="wn-mock-field">08:30</div>
+            <div class="wn-mock-chips">
+              <span class="wn-mock-now">Now</span><span>:00</span><span>:15</span><span class="wn-mock-on">:30</span><span>:45</span>
             </div>
-            <?php endforeach; ?>
           </div>
+          <ul class="wn-feat-list">
+            <li><span class="wn-note-emoji">⌨️</span><span><strong>Type it.</strong> Enter <code>0830</code> or <code>8:30 pm</code> and the picker follows.</span></li>
+            <li><span class="wn-note-emoji">🎯</span><span><strong>Quick minutes.</strong> Jump to <code>:00</code> <code>:15</code> <code>:30</code> <code>:45</code> in one tap.</span></li>
+            <li><span class="wn-note-emoji">👆</span><span><strong>Tap to jump.</strong> Tap any number on the drum instead of dragging.</span></li>
+          </ul>
         </div>
 
         <!-- Vote -->
         <div class="wn-vote-row">
           <span class="wn-vote-label">Do you like this feature?</span>
-          <button class="wn-vote-btn <?= $wn_votes['export_formats']['my_vote'] === 'like'    ? 'wn-voted-like'    : '' ?>"
-                  data-vote-key="export_formats" data-vote="like"
-                  onclick="wnVote('export_formats','like')">👍</button>
-          <button class="wn-vote-btn <?= $wn_votes['export_formats']['my_vote'] === 'dislike' ? 'wn-voted-dislike' : '' ?>"
-                  data-vote-key="export_formats" data-vote="dislike"
-                  onclick="wnVote('export_formats','dislike')">👎</button>
-        </div>
-      </div>
-
-      <!-- ── Slide 2: Clean File Names ── -->
-      <div class="wn-slide">
-        <div class="wn-eyebrow">
-          <div style="display:flex;flex-direction:column;gap:4px;">
-            <div style="display:flex;align-items:center;gap:8px;">
-              <span class="ojt-ui-step-num">2</span>
-              <span class="ojt-ui-step-label">Update 2 of 2</span>
-            </div>
-            <span class="ojt-ui-badge" style="align-self:flex-start;">✨ Polish</span>
-          </div>
-        </div>
-        <div class="ojt-ui-icon">🏷️</div>
-        <h2 class="ojt-ui-title">Clean, Readable File Names</h2>
-        <p class="ojt-ui-body" style="margin-bottom:16px;">No more <strong>ojt_logs_Juan_2024-01-01</strong>. Exported files now have a clean, human-readable name so you can find them instantly in your downloads folder.</p>
-
-        <!-- Before / After -->
-        <div class="ojt-ui-preview" style="margin-bottom:16px;">
-          <div class="ojt-ui-preview-label">Before vs. After</div>
-          <div style="display:flex;flex-direction:column;gap:8px;">
-            <div>
-              <div style="font-size:0.6rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--warn,#dc2626);margin-bottom:5px;">Before</div>
-              <div style="display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:9px 12px;opacity:0.7;">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                <code style="font-size:0.68rem;color:var(--text-muted);font-family:monospace;">ojt_logs_Juan_dela_Cruz_2025-01-01_to_2025-01-31.csv</code>
-              </div>
-            </div>
-            <div>
-              <div style="font-size:0.6rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent-dk,#355c41);margin-bottom:5px;">After ✓</div>
-              <div style="display:flex;align-items:center;gap:8px;background:var(--surface);border:1.5px solid var(--accent,#4a7c59);border-radius:8px;padding:9px 12px;">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                <code style="font-size:0.68rem;color:var(--text);font-family:monospace;font-weight:600;">OJT Report - Juan dela Cruz - Jan 1, 2025 to Jan 31, 2025.csv</code>
-              </div>
-            </div>
-            <p style="font-size:0.7rem;color:var(--text-muted);margin-top:2px;">Works the same way for <strong style="color:var(--text)">.xlsx</strong>, <strong style="color:var(--text)">.pdf</strong>, and <strong style="color:var(--text)">.docx</strong>.</p>
-          </div>
-        </div>
-
-        <!-- Vote -->
-        <div class="wn-vote-row">
-          <span class="wn-vote-label">Do you like this feature?</span>
-          <button class="wn-vote-btn <?= $wn_votes['export_filename']['my_vote'] === 'like'    ? 'wn-voted-like'    : '' ?>"
-                  data-vote-key="export_filename" data-vote="like"
-                  onclick="wnVote('export_filename','like')">👍</button>
-          <button class="wn-vote-btn <?= $wn_votes['export_filename']['my_vote'] === 'dislike' ? 'wn-voted-dislike' : '' ?>"
-                  data-vote-key="export_filename" data-vote="dislike"
-                  onclick="wnVote('export_filename','dislike')">👎</button>
-        </div>
-      </div>
-
-      <!-- ── Slide 3: Done ── -->
-      <div class="wn-slide">
-        <div class="wn-eyebrow">
-          <span class="ojt-ui-badge">All done</span>
-        </div>
-        <div class="ojt-ui-icon">🎉</div>
-        <h2 class="ojt-ui-title">You're all caught up!</h2>
-        <p class="ojt-ui-body" style="margin-bottom:16px;">That's everything in this update. More improvements are on the way — if you have ideas or run into issues, use the <strong>Feedback</strong> page to let us know.</p>
-        <div class="ojt-ui-feature-card">
-          <div class="ojt-ui-feature-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round">
-              <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
-            </svg>
-          </div>
-          <div>
-            <div class="ojt-ui-feature-label">Thanks for using OJT Calcu</div>
-            <div class="ojt-ui-feature-text">You can revisit this screen anytime via the ⭐ button in the nav.</div>
-          </div>
+          <button class="wn-vote-btn <?= $wn_votes['time_picker']['my_vote'] === 'like'    ? 'wn-voted-like'    : '' ?>"
+                  data-vote-key="time_picker" data-vote="like"
+                  onclick="wnVote('time_picker','like')">👍</button>
+          <button class="wn-vote-btn <?= $wn_votes['time_picker']['my_vote'] === 'dislike' ? 'wn-voted-dislike' : '' ?>"
+                  data-vote-key="time_picker" data-vote="dislike"
+                  onclick="wnVote('time_picker','dislike')">👎</button>
         </div>
       </div>
 
@@ -473,7 +353,6 @@ $wn_csrf = csrfToken();
       <button class="ojt-ui-pip on" aria-label="Slide 1"></button>
       <button class="ojt-ui-pip" aria-label="Slide 2"></button>
       <button class="ojt-ui-pip" aria-label="Slide 3"></button>
-      <button class="ojt-ui-pip" aria-label="Slide 4"></button>
     </div>
     <div class="ojt-ui-actions">
       <button id="wn-btn-prev" class="ojt-ui-btn-back hidden" onclick="wnPrev()">
@@ -525,14 +404,76 @@ $wn_csrf = csrfToken();
 
   .wn-eyebrow { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
   .wn-footer  { padding: 14px 20px 20px; }
+
+  /* Keep tall slides usable on small / short screens */
+  .wn-slide { max-height: calc(100vh - 140px); max-height: calc(100dvh - 140px); overflow-y: auto; overscroll-behavior: contain; }
+
+  /* ── Letter ── */
+  .wn-letter {
+    background: color-mix(in srgb, var(--accent, #4a7c59) 5%, var(--bg, #f5f3ef));
+    border: 1px solid color-mix(in srgb, var(--accent, #4a7c59) 15%, transparent);
+    border-left: 3px solid var(--accent, #4a7c59);
+    border-radius: 14px; padding: 14px 16px;
+    font-size: 0.81rem; line-height: 1.65; color: var(--text-muted, #78716c);
+  }
+  .wn-letter p { margin: 0 0 9px; }
+  .wn-letter strong { color: var(--text, #1c1917); font-weight: 600; }
+  .wn-letter-sign { margin-top: 12px; font-size: 0.8rem; font-weight: 600; color: var(--text, #1c1917); font-family: var(--font-head, inherit); }
+  .wn-slide.wn-active .wn-letter,
+  .wn-slide.wn-active .wn-note { animation: ojtFadeUp 0.35s cubic-bezier(0.16,1,0.3,1) 0.18s both; }
+
+  /* ── Warning badge + note card ── */
+  .ojt-ui-badge.wn-badge-warn {
+    color: #b45309; background: color-mix(in srgb, #f59e0b 14%, transparent);
+    border-color: color-mix(in srgb, #f59e0b 35%, transparent);
+  }
+  [data-theme="dark"] .ojt-ui-badge.wn-badge-warn,
+  [data-theme="midnight"] .ojt-ui-badge.wn-badge-warn,
+  [data-theme="forest"] .ojt-ui-badge.wn-badge-warn,
+  [data-theme="sunset"] .ojt-ui-badge.wn-badge-warn,
+  [data-theme="mocha"] .ojt-ui-badge.wn-badge-warn,
+  [data-theme="mono-black"] .ojt-ui-badge.wn-badge-warn { color: #fbbf24; }
+  .wn-note {
+    background: color-mix(in srgb, #f59e0b 8%, var(--bg, #f5f3ef));
+    border: 1px solid color-mix(in srgb, #f59e0b 28%, transparent);
+    border-radius: 14px; padding: 14px 16px;
+  }
+  .wn-note-title { font-size: 0.78rem; font-weight: 700; color: var(--text, #1c1917); margin-bottom: 10px; }
+  .wn-note-list, .wn-feat-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
+  .wn-note-list li, .wn-feat-list li {
+    display: flex; gap: 10px; align-items: flex-start;
+    font-size: 0.76rem; line-height: 1.55; color: var(--text-muted, #78716c);
+  }
+  .wn-note-list strong, .wn-feat-list strong { color: var(--text, #1c1917); font-weight: 600; }
+  .wn-note-emoji { font-size: 1rem; line-height: 1.35; flex-shrink: 0; }
+  .wn-feat-list { margin-top: 12px; }
+  .wn-feat-list code {
+    background: var(--surface, #fff); border: 1px solid var(--border, #e2ddd6);
+    border-radius: 5px; padding: 0 5px; font-size: 0.7rem; color: var(--text, #1c1917);
+  }
+
+  /* ── Mini picker mock (slide 3) ── */
+  .wn-mock { display: flex; flex-direction: column; gap: 8px; background: var(--surface, #fff); border: 1px solid var(--border, #e2ddd6); border-radius: 12px; padding: 10px; }
+  .wn-mock-field {
+    text-align: center; font-weight: 700; font-size: 0.95rem; letter-spacing: 0.06em; color: var(--text, #1c1917);
+    background: var(--surface2, #f0ede8); border: 1.5px solid var(--accent, #4a7c59); border-radius: 10px; padding: 7px 10px;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #4a7c59) 18%, transparent);
+  }
+  .wn-mock-chips { display: flex; gap: 5px; }
+  .wn-mock-chips span {
+    flex: 1; text-align: center; font-size: 0.7rem; font-weight: 600; padding: 6px 0; border-radius: 9px;
+    border: 1.5px solid var(--border2, #d6d0c8); color: var(--text-muted, #78716c);
+  }
+  .wn-mock-chips .wn-mock-now { flex: 1.35; border-color: transparent; background: color-mix(in srgb, var(--accent, #4a7c59) 14%, transparent); color: var(--accent-dk, var(--accent, #4a7c59)); font-weight: 700; }
+  .wn-mock-chips .wn-mock-on { background: var(--accent, #4a7c59); border-color: var(--accent, #4a7c59); color: var(--on-accent, #fff); }
 </style>
 
 <script>
   (function() {
     document.addEventListener('DOMContentLoaded', function() {
       // ── Bump this key whenever slides change so returning users see it again ──
-      var SEEN_KEY = 'ojt-whats-new-v7-export-upgrade';
-      var TOTAL = 4;
+      var SEEN_KEY = 'ojt-whats-new-v8-apology-password-picker';
+      var TOTAL = 3;
       var current = 0;
       var isAnimating = false;
 
@@ -623,7 +564,7 @@ $wn_csrf = csrfToken();
     }); // DOMContentLoaded
   })();
 
-  /* ── Like / Dislike — optimistic UI, fire-and-forget ── */
+  /* ── Like / Dislike - optimistic UI, fire-and-forget ── */
   var _wnMyVotes = <?= json_encode(array_map(function($v) { return $v['my_vote']; }, $wn_votes)) ?>;
   var _wnVoting  = {};
 
